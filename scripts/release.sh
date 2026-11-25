@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=$(uv version --short)
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "pyproject.toml version is not X.Y.Z: $version" >&2; exit 1; }
+version=$(<VERSION)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION is not X.Y.Z: $version" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "working tree not clean" >&2; exit 1; }
 if [[ $(git remote get-url origin) != http* ]]; then
     agent=0
@@ -14,7 +14,7 @@ if [[ $(git remote get-url origin) != http* ]]; then
     [ "$agent" -eq 0 ] || ssh-add
 fi
 released=$(git ls-remote --tags origin "refs/tags/v$version") || { echo "could not ask origin whether v$version is released" >&2; exit 1; }
-[ -z "$released" ] || { echo "v$version already released; bump pyproject.toml" >&2; exit 1; }
+[ -z "$released" ] || { echo "v$version already released; bump VERSION" >&2; exit 1; }
 image=ghcr.io/cameronpyne-smith/couch
 docker buildx build --push -t "$image:$version" -t "$image:latest" .
 docker buildx build --push -f serve/Dockerfile -t "$image-server:$version" -t "$image-server:latest" .

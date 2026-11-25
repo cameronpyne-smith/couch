@@ -239,7 +239,7 @@ wheels = [
 
 [[package]]
 name = "couch"
-version = "0.1.2"
+version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "accelerate" },

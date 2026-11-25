@@ -5,9 +5,10 @@ LABEL org.opencontainers.image.source=https://github.com/cameronpyne-smith/couch
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=bind,from=ghcr.io/astral-sh/uv:0.11.14,source=/uv,target=/usr/local/bin/uv \
-    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    --mount=type=cache,target=/root/.cache/uv \
+    UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy \
     uv sync --frozen --no-dev --no-install-project --no-install-package triton \
-        --no-python-downloads --compile-bytecode --no-cache
+        --no-python-downloads --compile-bytecode
 
 ARG MODEL=Qwen/Qwen2.5-Coder-1.5B-Instruct
 ARG REVISION=2e1fd397ee46e1388853d2af2c993145b0f1098a

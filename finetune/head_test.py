@@ -66,24 +66,26 @@ def test_label_only_cuts_the_answer_and_keeps_the_prompt():
     assert ids == [11, 12, 13]
     assert labels == [I, I, I]
 
-def test_collate_with_targets_pads_the_rows_and_returns_one_float_target_per_row():
+def test_collate_with_targets_pads_the_rows_and_returns_one_float_target_and_weight_per_row():
     batch = [
-        ([11, 12, 13], [I, I, I], 1),
-        ([14, 15, 21, 22], [I, I, 21, 22], 0),
+        ([11, 12, 13], [I, I, I], 1, 2.5),
+        ([14, 15, 21, 22], [I, I, 21, 22], 0, 0.0),
     ]
-    input_ids, attention_mask, labels, targets = collate_with_targets(batch, 0)
+    input_ids, attention_mask, labels, targets, weights = collate_with_targets(batch, 0)
     assert torch.equal(input_ids, torch.tensor([[11, 12, 13, 0], [14, 15, 21, 22]]))
     assert torch.equal(attention_mask, torch.tensor([[1, 1, 1, 0], [1, 1, 1, 1]]))
     assert torch.equal(labels, torch.tensor([[I, I, I, I], [I, I, 21, 22]]))
     assert targets.dtype == torch.float32
     assert torch.equal(targets, torch.tensor([1.0, 0.0]))
+    assert weights.dtype == torch.float32
+    assert torch.equal(weights, torch.tensor([2.5, 0.0]))
 
 
-def test_collated_targets_work_with_head_loss():
-    batch = [([11, 12], [I, I], True), ([13, 14], [I, I], False)]
-    _, _, _, targets = collate_with_targets(batch, 0)
+def test_collated_targets_and_weights_work_with_head_loss():
+    batch = [([11, 12], [I, I], True, 1), ([13, 14], [I, I], False, 3)]
+    _, _, _, targets, weights = collate_with_targets(batch, 0)
     head = torch.nn.Linear(1, 1)
     torch.nn.init.zeros_(head.weight)
     torch.nn.init.zeros_(head.bias)
     states = torch.tensor([[2.0], [-1.0]])
-    assert head_loss(head, states, targets, torch.ones(2)).item() == pytest.approx(2 * math.log(2))
+    assert head_loss(head, states, targets, weights).item() == pytest.approx(4 * math.log(2))

@@ -20,8 +20,9 @@ def label_only(ids, labels):
     return ids[:prompt_length], labels[:prompt_length]
 
 def collate_with_targets(batch, pad_id):
-    rows = [(ids, labels) for ids, labels, _ in batch]
+    rows = [(ids, labels) for ids, labels, _, _ in batch]
     input_ids, attention_mask, labels = collate(rows, pad_id)
-    targets = torch.tensor([target for _, _, target in batch], dtype=torch.float32)
-    return input_ids, attention_mask, labels, targets
+    targets = torch.tensor([target for _, _, target, _ in batch], dtype=torch.float32)
+    weights = torch.tensor([weight for _, _, _, weight in batch], dtype=torch.float32)
+    return input_ids, attention_mask, labels, targets, weights
 

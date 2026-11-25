@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from finetune.head import head_loss, last_prompt_states, label_only
+from finetune.head import collate_with_targets, head_loss, last_prompt_states, label_only
 from finetune.sft import IGNORE
 
 
@@ -50,3 +50,25 @@ def test_label_only_cuts_the_answer_and_keeps_the_prompt():
     ids, labels = label_only(input_ids, input_labels)
     assert ids == [11, 12, 13]
     assert labels == [I, I, I]
+
+def test_collate_with_targets_pads_the_rows_and_returns_one_float_target_per_row():
+    batch = [
+        ([11, 12, 13], [I, I, I], 1),
+        ([14, 15, 21, 22], [I, I, 21, 22], 0),
+    ]
+    input_ids, attention_mask, labels, targets = collate_with_targets(batch, 0)
+    assert torch.equal(input_ids, torch.tensor([[11, 12, 13, 0], [14, 15, 21, 22]]))
+    assert torch.equal(attention_mask, torch.tensor([[1, 1, 1, 0], [1, 1, 1, 1]]))
+    assert torch.equal(labels, torch.tensor([[I, I, I, I], [I, I, 21, 22]]))
+    assert targets.dtype == torch.float32
+    assert torch.equal(targets, torch.tensor([1.0, 0.0]))
+
+
+def test_collated_targets_work_with_head_loss():
+    batch = [([11, 12], [I, I], True), ([13, 14], [I, I], False)]
+    _, _, _, targets = collate_with_targets(batch, 0)
+    head = torch.nn.Linear(1, 1)
+    torch.nn.init.zeros_(head.weight)
+    torch.nn.init.zeros_(head.bias)
+    states = torch.tensor([[2.0], [-1.0]])
+    assert head_loss(head, states, targets).item() == pytest.approx(math.log(2))

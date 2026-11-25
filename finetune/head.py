@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-from finetune.sft import IGNORE
+from finetune.sft import IGNORE, collate
 
 
 def last_prompt_states(hidden, attention_mask, labels):
@@ -18,3 +18,10 @@ def head_loss(head, states, targets):
 def label_only(ids, labels):
     prompt_length = labels.count(IGNORE)
     return ids[:prompt_length], labels[:prompt_length]
+
+def collate_with_targets(batch, pad_id):
+    rows = [(ids, labels) for ids, labels, _ in batch]
+    input_ids, attention_mask, labels = collate(rows, pad_id)
+    targets = torch.tensor([target for _, _, target in batch], dtype=torch.float32)
+    return input_ids, attention_mask, labels, targets
+

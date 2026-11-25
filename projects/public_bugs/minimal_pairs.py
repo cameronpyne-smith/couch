@@ -2,16 +2,19 @@ import argparse
 import re
 import statistics
 import subprocess
+from pathlib import Path
 
 from projects.pr_reviews.context import HUNK, nearest, with_diff
-from projects.pr_reviews.dataset import render, write_jsonl
+from projects.pr_reviews.dataset import LANGUAGES, PARSERS, render, write_jsonl
 from projects.pr_reviews.generator import frame
 from projects.pr_reviews.traces import NO_BREAK
 from projects.public_bugs.dataset import DATA, MAX_PROMPT_CHARS, changed_lines, git, hunks_of, load, locate
+from projects.public_bugs.traces import excluded
 
 PAIRS = DATA / "minimal-pairs"
 KEPT = "pair"
 OLD = re.compile(r"^@@ -(\d+)(?:,(\d+))?")
+NOT_CODE = re.compile(r"(^|/)locales?/|(^|/)play\.[cm]?[jt]s$")
 
 
 def hunks_between(repo, old, new, path):
@@ -39,6 +42,29 @@ def signature(unit):
     return unit.split("\n")[0].strip()
 
 
+def not_reviewable(row):
+    return excluded(row) or NOT_CODE.search(row["path"]) is not None
+
+
+def code_only(unit, language):
+    source = unit.encode()
+    comments = []
+    nodes = [PARSERS[language].parse(source).root_node]
+    while nodes:
+        node = nodes.pop()
+        if node.type == "comment":
+            comments.append((node.start_byte, node.end_byte))
+        else:
+            nodes.extend(node.children)
+    kept = []
+    position = 0
+    for start, end in sorted(comments):
+        kept.append(source[position:start])
+        position = end
+    kept.append(source[position:])
+    return b"".join(kept).decode().split()
+
+
 def half(row, commit, located, kind, answer):
     text, span, line = located
     unit = render(text, span, numbered=False)
@@ -61,6 +87,8 @@ def half(row, commit, located, kind, answer):
 
 
 def build_pair(row):
+    if not_reviewable(row):
+        return None, "locale, playground or excluded path"
     hunks = hunks_of(row["repo"], row["fix_commit"], row["path"])
     if not hunks:
         return None, "fix does not touch the file"
@@ -74,6 +102,9 @@ def build_pair(row):
         return None, "another function or a changed signature"
     if units[0] == units[1]:
         return None, "function unchanged by the fix"
+    language = LANGUAGES[Path(row["path"]).suffix]
+    if code_only(units[0], language) == code_only(units[1], language):
+        return None, "only comments or spacing changed"
     buggy = half(row, parent, before, "real", row["answer"])
     fixed = half(row, row["fix_commit"], after, "clean", NO_BREAK)
     if buggy is None or fixed is None:

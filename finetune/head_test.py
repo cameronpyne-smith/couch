@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from finetune.head import head_loss, last_prompt_states
+from finetune.head import head_loss, last_prompt_states, label_only
 from finetune.sft import IGNORE
 
 
@@ -43,3 +43,10 @@ def test_head_loss_is_lower_when_the_scores_agree_with_the_targets():
     disagree = head_loss(head, states, torch.tensor([0.0, 1.0]))
     assert agree.item() == pytest.approx(0.22, abs=0.01)
     assert disagree.item() == pytest.approx(1.72, abs=0.01)
+
+def test_label_only_cuts_the_answer_and_keeps_the_prompt():
+    input_ids = [11, 12, 13, 21, 22] # prompt is 11 12 13, answer is 21 22
+    input_labels = [I, I, I, 21, 22]
+    ids, labels = label_only(input_ids, input_labels)
+    assert ids == [11, 12, 13]
+    assert labels == [I, I, I]

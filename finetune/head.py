@@ -15,3 +15,6 @@ def head_loss(head, states, targets):
     scores = head(states.float()).squeeze(-1)
     return F.binary_cross_entropy_with_logits(scores, targets)
 
+def label_only(ids, labels):
+    prompt_length = labels.count(IGNORE)
+    return ids[:prompt_length], labels[:prompt_length]

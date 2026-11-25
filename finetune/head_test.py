@@ -1,6 +1,9 @@
+import math
+
+import pytest
 import torch
 
-from finetune.head import last_prompt_states
+from finetune.head import head_loss, last_prompt_states
 from finetune.sft import IGNORE
 
 
@@ -20,3 +23,23 @@ def test_last_prompt_states_picks_the_last_prompt_token_of_each_row():
     result = last_prompt_states(hidden, attention_mask, labels)
     assert torch.equal(result[0], hidden[0, 2])
     assert torch.equal(result[1], hidden[1, 3])
+
+
+def test_head_loss_is_log_two_for_a_head_with_no_opinion():
+    head = torch.nn.Linear(1, 1)
+    torch.nn.init.zeros_(head.weight)
+    torch.nn.init.zeros_(head.bias)
+    states = torch.tensor([[2.0], [-1.0], [5.0]])
+    targets = torch.tensor([1.0, 0.0, 1.0])
+    assert head_loss(head, states, targets).item() == pytest.approx(math.log(2))
+
+
+def test_head_loss_is_lower_when_the_scores_agree_with_the_targets():
+    head = torch.nn.Linear(1, 1)
+    torch.nn.init.ones_(head.weight)
+    torch.nn.init.zeros_(head.bias)
+    states = torch.tensor([[2.0], [-1.0]])
+    agree = head_loss(head, states, torch.tensor([1.0, 0.0]))
+    disagree = head_loss(head, states, torch.tensor([0.0, 1.0]))
+    assert agree.item() == pytest.approx(0.22, abs=0.01)
+    assert disagree.item() == pytest.approx(1.72, abs=0.01)

@@ -1,4 +1,5 @@
 import torch
+import torch.nn.functional as F
 
 from finetune.sft import IGNORE
 
@@ -9,3 +10,8 @@ def last_prompt_states(hidden, attention_mask, labels):
     positions = count - 1
     rows = torch.arange(hidden.shape[0], device=hidden.device)
     return hidden[rows, positions]
+
+def head_loss(head, states, targets):
+    scores = head(states.float()).squeeze(-1)
+    return F.binary_cross_entropy_with_logits(scores, targets)
+

@@ -25,13 +25,14 @@ def test_last_prompt_states_picks_the_last_prompt_token_of_each_row():
     assert torch.equal(result[1], hidden[1, 3])
 
 
-def test_head_loss_is_log_two_for_a_head_with_no_opinion():
+def test_head_loss_is_log_two_per_row_for_a_head_with_no_opinion():
     head = torch.nn.Linear(1, 1)
     torch.nn.init.zeros_(head.weight)
     torch.nn.init.zeros_(head.bias)
     states = torch.tensor([[2.0], [-1.0], [5.0]])
     targets = torch.tensor([1.0, 0.0, 1.0])
-    assert head_loss(head, states, targets).item() == pytest.approx(math.log(2))
+    weights = torch.ones(3)
+    assert head_loss(head, states, targets, weights).item() == pytest.approx(3 * math.log(2))
 
 
 def test_head_loss_is_lower_when_the_scores_agree_with_the_targets():
@@ -39,10 +40,24 @@ def test_head_loss_is_lower_when_the_scores_agree_with_the_targets():
     torch.nn.init.ones_(head.weight)
     torch.nn.init.zeros_(head.bias)
     states = torch.tensor([[2.0], [-1.0]])
-    agree = head_loss(head, states, torch.tensor([1.0, 0.0]))
-    disagree = head_loss(head, states, torch.tensor([0.0, 1.0]))
-    assert agree.item() == pytest.approx(0.22, abs=0.01)
-    assert disagree.item() == pytest.approx(1.72, abs=0.01)
+    weights = torch.ones(2)
+    agree = head_loss(head, states, torch.tensor([1.0, 0.0]), weights)
+    disagree = head_loss(head, states, torch.tensor([0.0, 1.0]), weights)
+    assert agree.item() == pytest.approx(0.44, abs=0.01)
+    assert disagree.item() == pytest.approx(3.44, abs=0.01)
+
+
+def test_head_loss_is_the_weighted_sum_of_the_row_losses():
+    head = torch.nn.Linear(1, 1)
+    torch.nn.init.ones_(head.weight)
+    torch.nn.init.zeros_(head.bias)
+    states = torch.tensor([[2.0], [-1.0]])
+    targets = torch.tensor([1.0, 0.0])
+    counted_three_times = head_loss(head, states, targets, torch.tensor([1.0, 3.0]))
+    switched_off = head_loss(head, states, targets, torch.tensor([1.0, 0.0]))
+    assert counted_three_times.item() == pytest.approx(1.07, abs=0.01)
+    assert switched_off.item() == pytest.approx(0.13, abs=0.01)
+
 
 def test_label_only_cuts_the_answer_and_keeps_the_prompt():
     input_ids = [11, 12, 13, 21, 22] # prompt is 11 12 13, answer is 21 22
@@ -71,4 +86,4 @@ def test_collated_targets_work_with_head_loss():
     torch.nn.init.zeros_(head.weight)
     torch.nn.init.zeros_(head.bias)
     states = torch.tensor([[2.0], [-1.0]])
-    assert head_loss(head, states, targets).item() == pytest.approx(math.log(2))
+    assert head_loss(head, states, targets, torch.ones(2)).item() == pytest.approx(2 * math.log(2))

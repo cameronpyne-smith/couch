@@ -1,11 +1,13 @@
+import argparse
 import time
+from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 from transformers import AutoTokenizer
 
 from finetune.lora import save_lora_adapter
-from finetune.sft import IGNORE, answer_loss, collate, encode, hidden_states, load_examples, load_model, make_batches
+from finetune.sft import IGNORE, MODEL, answer_loss, collate, encode, hidden_states, load_examples, load_model, make_batches
 from optimiser import AdamW, clip_gradients
 from train import get_learning_rate, log_losses, make_directory
 
@@ -127,8 +129,10 @@ def train(args):
     pad_id = tokeniser.pad_token_id
     answers, _ = split_by_repo(load_examples(args.answers / "train.jsonl"), args.val_repos)
     pairs, pairs_val = split_by_repo(load_examples(args.pairs), args.val_repos)
+    answers_val = load_examples(args.answers / "val.jsonl")
+    answers, pairs, answers_val, pairs_val = (examples[: args.limit] for examples in (answers, pairs, answers_val, pairs_val))
     train_rows = answer_rows(answers, tokeniser) + pair_rows(pairs, tokeniser)
-    val_rows = answer_rows(load_examples(args.answers / "val.jsonl"), tokeniser) + pair_rows(pairs_val, tokeniser)
+    val_rows = answer_rows(answers_val, tokeniser) + pair_rows(pairs_val, tokeniser)
     val_batches = make_batches(val_rows, args.max_tokens, 0)
     batches_per_epoch = len(make_batches(train_rows, args.max_tokens, 0))
     max_steps = args.epochs * -(-batches_per_epoch // args.accumulation)
@@ -204,3 +208,29 @@ def train(args):
     elapsed = time.time() - started
     print(f"best val {best_val:.4f}")
     print(f"{elapsed:.0f} s, {tokens / elapsed:.0f} tokens/s, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--max-tokens", type=int, default=3072)
+    parser.add_argument("--accumulation", type=int, default=4)
+    parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--warmup", type=int, default=10)
+    parser.add_argument("--clip", type=float, default=1.0)
+    parser.add_argument("--rank", type=int, default=16)
+    parser.add_argument("--alpha", type=int, default=32)
+    parser.add_argument("--eval-interval", type=int, default=24)
+    parser.add_argument("--answers", type=Path, required=True, help="folder with the answer rows' train.jsonl and val.jsonl")
+    parser.add_argument("--pairs", type=Path, required=True, help="minimal-pair training file")
+    parser.add_argument("--val-repos", type=str, nargs="+", required=True, help="repositories held back whole for validation")
+    parser.add_argument("--head-weight", type=float, default=1.0, help="how much the head loss counts against the answer loss")
+    parser.add_argument("--limit", type=int, help="keep only the first LIMIT rows of each list of examples, for trial runs; must be even")
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--model", type=str, default=MODEL)
+    parser.add_argument("--bits", type=int, default=16, choices=(16, 4))
+    parser.add_argument("--checkpoint", action="store_true")
+    parser.add_argument("--keep-epochs", action="store_true", help="also save the adapter and head at the end of every epoch, in epoch-N folders")
+    parser.add_argument("--layers", type=int, nargs=2, metavar=("FIRST", "STOP"), help="train LoRA only on blocks FIRST up to but not including STOP; all blocks without it")
+
+    train(parser.parse_args())

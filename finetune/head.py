@@ -64,3 +64,11 @@ def group_sizes(group):
     answer_tokens = sum(label != IGNORE for batch in group for _, labels, _, _ in batch for label in labels)
     weights = sum(weight for batch in group for _, _, _, weight in batch)
     return answer_tokens, weights
+
+def combine_losses(answer_sum, head_sum, answer_tokens, weight_total, head_weight):
+    total = 0.0
+    if answer_tokens != 0:
+        total += answer_sum / answer_tokens
+    if weight_total != 0:
+        total += head_weight * head_sum / weight_total
+    return total

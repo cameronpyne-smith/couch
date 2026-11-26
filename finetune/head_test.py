@@ -5,6 +5,7 @@ import torch
 
 from finetune.head import (
     collate_with_targets,
+    combine_losses,
     head_loss,
     label_only,
     last_prompt_states,
@@ -170,3 +171,23 @@ def test_group_sizes_counts_the_answer_tokens_and_adds_up_the_weights():
 def test_group_sizes_with_no_answer_row_has_no_answer_tokens():
     batch = [([11, 12], [I, I], 1.0, 2.0), ([13, 14], [I, I], 0.0, 0.5)]
     assert group_sizes([batch]) == (0, 2.5)
+
+
+def test_combine_losses_divides_each_sum_by_its_size_and_scales_the_head_part():
+    assert combine_losses(6.0, 1.5, 3, 2.5, 0.5) == pytest.approx(2.3)
+
+
+def test_combine_losses_with_no_answer_tokens_counts_only_the_head_part():
+    assert combine_losses(6.0, 1.5, 0, 2.5, 0.5) == pytest.approx(0.3)
+
+
+def test_combine_losses_with_no_weight_counts_only_the_answer_part():
+    assert combine_losses(6.0, 1.5, 3, 0, 0.5) == pytest.approx(2.0)
+
+
+def test_combine_losses_keeps_the_gradient_of_tensor_sums():
+    answer_sum = torch.tensor(6.0, requires_grad=True)
+    head_sum = torch.tensor(1.5, requires_grad=True)
+    combine_losses(answer_sum, head_sum, 3, 2.5, 0.5).backward()
+    assert answer_sum.grad.item() == pytest.approx(1 / 3)
+    assert head_sum.grad.item() == pytest.approx(0.2)

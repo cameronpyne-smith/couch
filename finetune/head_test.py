@@ -3,9 +3,15 @@ import math
 import pytest
 import torch
 
-from finetune.head import collate_with_targets, head_loss, last_prompt_states, label_only, pair_weights
+from finetune.head import (
+    collate_with_targets,
+    head_loss,
+    label_only,
+    last_prompt_states,
+    pair_weights,
+    with_targets,
+)
 from finetune.sft import IGNORE
-
 
 I = IGNORE
 
@@ -16,14 +22,18 @@ def row(pair, kind, length):
 
 def test_last_prompt_states_picks_the_last_prompt_token_of_each_row():
     hidden = torch.arange(2 * 7 * 3).reshape(2, 7, 3).float()
-    attention_mask = torch.tensor([
-        [1, 1, 1, 1, 1, 0, 0],
-        [1, 1, 1, 1, 0, 0, 0],
-    ])
-    labels = torch.tensor([
-        [I, I, I, 7, 9, I, I],
-        [I, I, I, I, I, I, I],
-    ])
+    attention_mask = torch.tensor(
+        [
+            [1, 1, 1, 1, 1, 0, 0],
+            [1, 1, 1, 1, 0, 0, 0],
+        ]
+    )
+    labels = torch.tensor(
+        [
+            [I, I, I, 7, 9, I, I],
+            [I, I, I, I, I, I, I],
+        ]
+    )
     result = last_prompt_states(hidden, attention_mask, labels)
     assert torch.equal(result[0], hidden[0, 2])
     assert torch.equal(result[1], hidden[1, 3])
@@ -36,7 +46,9 @@ def test_head_loss_is_log_two_per_row_for_a_head_with_no_opinion():
     states = torch.tensor([[2.0], [-1.0], [5.0]])
     targets = torch.tensor([1.0, 0.0, 1.0])
     weights = torch.ones(3)
-    assert head_loss(head, states, targets, weights).item() == pytest.approx(3 * math.log(2))
+    assert head_loss(head, states, targets, weights).item() == pytest.approx(
+        3 * math.log(2)
+    )
 
 
 def test_head_loss_is_lower_when_the_scores_agree_with_the_targets():
@@ -64,11 +76,12 @@ def test_head_loss_is_the_weighted_sum_of_the_row_losses():
 
 
 def test_label_only_cuts_the_answer_and_keeps_the_prompt():
-    input_ids = [11, 12, 13, 21, 22] # prompt is 11 12 13, answer is 21 22
+    input_ids = [11, 12, 13, 21, 22]  # prompt is 11 12 13, answer is 21 22
     input_labels = [I, I, I, 21, 22]
     ids, labels = label_only(input_ids, input_labels)
     assert ids == [11, 12, 13]
     assert labels == [I, I, I]
+
 
 def test_collate_with_targets_pads_the_rows_and_returns_one_float_target_and_weight_per_row():
     batch = [
@@ -92,22 +105,55 @@ def test_collated_targets_and_weights_work_with_head_loss():
     torch.nn.init.zeros_(head.weight)
     torch.nn.init.zeros_(head.bias)
     states = torch.tensor([[2.0], [-1.0]])
-    assert head_loss(head, states, targets, weights).item() == pytest.approx(4 * math.log(2))
+    assert head_loss(head, states, targets, weights).item() == pytest.approx(
+        4 * math.log(2)
+    )
 
 
 def test_pair_weights_give_each_length_direction_half_the_total_weight():
     examples = [
-        row(0, "real", 5), row(0, "clean", 3),
-        row(1, "real", 2), row(1, "clean", 4),
-        row(2, "real", 2), row(2, "clean", 4),
-        row(3, "real", 2), row(3, "clean", 4),
+        row(0, "real", 5),
+        row(0, "clean", 3),
+        row(1, "real", 2),
+        row(1, "clean", 4),
+        row(2, "real", 2),
+        row(2, "clean", 4),
+        row(3, "real", 2),
+        row(3, "clean", 4),
     ]
-    assert pair_weights(examples) == pytest.approx([2.0, 2.0, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3])
+    assert pair_weights(examples) == pytest.approx(
+        [2.0, 2.0, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3]
+    )
 
 
 def test_pair_weights_match_rows_by_pair_number_not_by_position():
     examples = [
-        row(0, "clean", 3), row(1, "clean", 4), row(2, "clean", 4), row(3, "clean", 4),
-        row(1, "real", 2), row(0, "real", 5), row(2, "real", 2), row(3, "real", 2),
+        row(0, "clean", 3),
+        row(1, "clean", 4),
+        row(2, "clean", 4),
+        row(3, "clean", 4),
+        row(1, "real", 2),
+        row(0, "real", 5),
+        row(2, "real", 2),
+        row(3, "real", 2),
     ]
-    assert pair_weights(examples) == pytest.approx([2.0, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2.0, 2 / 3, 2 / 3])
+    assert pair_weights(examples) == pytest.approx(
+        [2.0, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2.0, 2 / 3, 2 / 3]
+    )
+
+
+def test_with_targets_output_contains_ids_labels_targets_and_weights():
+    encoded = [([11, 12, 13], [I, I, I]), ([14, 15, 21], [I, I, 21])]
+    examples = [{"kind": "real"}, {"kind": "clean"}]
+    weights = [2.0, 0.5]
+    assert with_targets(encoded, examples, weights) == [
+        ([11, 12, 13], [I, I, I], 1.0, 2.0),
+        ([14, 15, 21], [I, I, 21], 0.0, 0.5),
+    ]
+
+def test_with_targets_raises_with_lists_of_different_lengths():
+    encoded = [([11, 12, 13], [I, I, I]), ([14, 15, 21], [I, I, 21])]
+    examples = [{"kind": "real"}, {"kind": "clean"}]
+    weights = [2.0]
+    with pytest.raises(AssertionError):
+        with_targets(encoded, examples, weights)

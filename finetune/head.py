@@ -11,13 +11,18 @@ def last_prompt_states(hidden, attention_mask, labels):
     rows = torch.arange(hidden.shape[0], device=hidden.device)
     return hidden[rows, positions]
 
+
 def head_loss(head, states, targets, weights):
     scores = head(states.float()).squeeze(-1)
-    return F.binary_cross_entropy_with_logits(scores, targets, weight=weights, reduction="sum")
+    return F.binary_cross_entropy_with_logits(
+        scores, targets, weight=weights, reduction="sum"
+    )
+
 
 def label_only(ids, labels):
     prompt_length = labels.count(IGNORE)
     return ids[:prompt_length], labels[:prompt_length]
+
 
 def collate_with_targets(batch, pad_id):
     rows = [(ids, labels) for ids, labels, _, _ in batch]
@@ -26,11 +31,31 @@ def collate_with_targets(batch, pad_id):
     weights = torch.tensor([weight for _, _, _, weight in batch], dtype=torch.float32)
     return input_ids, attention_mask, labels, targets, weights
 
+
 def pair_weights(examples):
-    buggy = {example["pair"]: len(example["prompt"]) for example in examples if example["kind"] == "real"}
-    fixed = {example["pair"]: len(example["prompt"]) for example in examples if example["kind"] != "real"}
+    buggy = {
+        example["pair"]: len(example["prompt"])
+        for example in examples
+        if example["kind"] == "real"
+    }
+    fixed = {
+        example["pair"]: len(example["prompt"])
+        for example in examples
+        if example["kind"] != "real"
+    }
     longer = {pair: buggy[pair] >= fixed[pair] for pair in buggy}
     longer_count = sum(longer.values())
     shorter_count = len(longer) - longer_count
-    weight = {True: len(longer) / (2 * longer_count), False: len(longer) / (2 * shorter_count)}
+    weight = {
+        True: len(longer) / (2 * longer_count),
+        False: len(longer) / (2 * shorter_count),
+    }
     return [weight[longer[example["pair"]]] for example in examples]
+
+
+def with_targets(encoded, examples, weights):
+    assert len(encoded) == len(examples) == len(weights)
+    rows = []
+    for (ids, labels), example, weight in zip(encoded, examples, weights):
+        rows.append((ids, labels, float(example["kind"] == "real"), weight))
+    return rows

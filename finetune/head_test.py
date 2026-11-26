@@ -10,6 +10,7 @@ from finetune.head import (
     label_only,
     last_prompt_states,
     pair_weights,
+    split_by_repo,
     with_targets,
     group_sizes,
 )
@@ -191,3 +192,29 @@ def test_combine_losses_keeps_the_gradient_of_tensor_sums():
     combine_losses(answer_sum, head_sum, 3, 2.5, 0.5).backward()
     assert answer_sum.grad.item() == pytest.approx(1 / 3)
     assert head_sum.grad.item() == pytest.approx(0.2)
+
+
+def test_split_by_repo_holds_back_the_named_repositories_and_keeps_the_order():
+    examples = [
+        {"repo": "a", "pair": 0},
+        {"repo": "a", "pair": 0},
+        {"repo": "b", "pair": 1},
+        {"repo": "c", "pair": 2},
+        {"repo": "b", "pair": 1},
+    ]
+    kept, held = split_by_repo(examples, {"b"})
+    assert kept == [{"repo": "a", "pair": 0}, {"repo": "a", "pair": 0}, {"repo": "c", "pair": 2}]
+    assert held == [{"repo": "b", "pair": 1}, {"repo": "b", "pair": 1}]
+
+
+def test_split_by_repo_loses_nothing_and_shares_no_repository():
+    examples = [
+        {"repo": "a", "pair": 0},
+        {"repo": "a", "pair": 0},
+        {"repo": "b", "pair": 1},
+        {"repo": "c", "pair": 2},
+        {"repo": "b", "pair": 1},
+    ]
+    kept, held = split_by_repo(examples, {"a", "c"})
+    assert len(kept) + len(held) == len(examples)
+    assert {example["repo"] for example in kept} & {example["repo"] for example in held} == set()

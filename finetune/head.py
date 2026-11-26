@@ -72,3 +72,9 @@ def combine_losses(answer_sum, head_sum, answer_tokens, weight_total, head_weigh
     if weight_total != 0:
         total += head_weight * head_sum / weight_total
     return total
+
+
+def split_by_repo(examples, repos):
+    kept = [example for example in examples if example["repo"] not in repos]
+    held = [example for example in examples if example["repo"] in repos]
+    return kept, held

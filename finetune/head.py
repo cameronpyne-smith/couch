@@ -1,7 +1,13 @@
+import time
+
 import torch
 import torch.nn.functional as F
+from transformers import AutoTokenizer
 
-from finetune.sft import IGNORE, answer_loss, collate, encode, hidden_states
+from finetune.lora import save_lora_adapter
+from finetune.sft import IGNORE, answer_loss, collate, encode, hidden_states, load_examples, load_model, make_batches
+from optimiser import AdamW, clip_gradients
+from train import get_learning_rate, log_losses, make_directory
 
 
 def last_prompt_states(hidden, attention_mask, labels):
@@ -80,6 +86,10 @@ def split_by_repo(examples, repos):
     return kept, held
 
 
+def to_device(batch, pad_id, device):
+    return tuple(tensor.to(device) for tensor in collate_with_targets(batch, pad_id))
+
+
 def evaluate(model, head, batches, pad_id, device):
     answer_tokens, weight_total = group_sizes(batches)
     answer_sum = 0.0
@@ -87,7 +97,7 @@ def evaluate(model, head, batches, pad_id, device):
     model.eval()
     with torch.no_grad():
         for batch in batches:
-            input_ids, attention_mask, labels, targets, weights = tuple(tensor.to(device) for tensor in collate_with_targets(batch, pad_id))
+            input_ids, attention_mask, labels, targets, weights = to_device(batch, pad_id, device)
             hidden = hidden_states(model, input_ids, attention_mask)
             answer_sum += answer_loss(model, hidden, labels).item()
             states = last_prompt_states(hidden, attention_mask, labels)
@@ -104,3 +114,93 @@ def answer_rows(examples, tokeniser):
 def pair_rows(examples, tokeniser):
     encoded = [label_only(*encode(example, tokeniser)) for example in examples]
     return with_targets(encoded, examples, pair_weights(examples))
+
+
+def save(model, head, directory):
+    save_lora_adapter(model, directory)
+    torch.save(head.state_dict(), directory / "head.pt")
+
+
+def train(args):
+    device = "cuda"
+    tokeniser = AutoTokenizer.from_pretrained(args.model)
+    pad_id = tokeniser.pad_token_id
+    answers, _ = split_by_repo(load_examples(args.answers / "train.jsonl"), args.val_repos)
+    pairs, pairs_val = split_by_repo(load_examples(args.pairs), args.val_repos)
+    train_rows = answer_rows(answers, tokeniser) + pair_rows(pairs, tokeniser)
+    val_rows = answer_rows(load_examples(args.answers / "val.jsonl"), tokeniser) + pair_rows(pairs_val, tokeniser)
+    val_batches = make_batches(val_rows, args.max_tokens, 0)
+    batches_per_epoch = len(make_batches(train_rows, args.max_tokens, 0))
+    max_steps = args.epochs * -(-batches_per_epoch // args.accumulation)
+
+    layers = range(*args.layers) if args.layers else None
+    model, trainable = load_model(args.rank, args.alpha, device, args.model, args.bits, layers)
+    if args.checkpoint:
+        model.gradient_checkpointing_enable()
+        model.enable_input_require_grads()
+    head = torch.nn.Linear(model.config.hidden_size, 1).to(device)
+    parameters = trainable + list(head.parameters())
+    optimiser = AdamW(parameters, weight_decay=0.0)
+    directory = make_directory(args.output_dir)
+    print("run", directory, "optimiser steps", max_steps, "trainable", sum(p.numel() for p in parameters) / 1e6, "M")
+    print("train rows", len(train_rows), "answer", len(answers), "pair", len(pairs), "val rows", len(val_rows), "val pair", len(pairs_val))
+
+    stats = []
+    best_val = float("inf")
+    step = 0
+    tokens = 0
+    answer_total = head_total = 0.0
+    answer_count = head_count = 0.0
+    started = time.time()
+
+    def log(lr):
+        nonlocal best_val, answer_total, head_total, answer_count, head_count
+        val_answer, val_head = evaluate(model, head, val_batches, pad_id, device)
+        val = val_answer + args.head_weight * val_head
+        train_answer = answer_total / answer_count if answer_count else float("nan")
+        train_head = head_total / head_count if head_count else float("nan")
+        answer_total = head_total = 0.0
+        answer_count = head_count = 0.0
+        if val < best_val:
+            best_val = val
+            save(model, head, directory)
+        stats.append({"step": step, "train_answer": train_answer, "train_head": train_head, "val_answer": val_answer, "val_head": val_head, "val": val, "lr": lr})
+        log_losses(stats, directory)
+        print(f"step {step} train answer {train_answer:.4f} head {train_head:.4f} val answer {val_answer:.4f} head {val_head:.4f} combined {val:.4f} lr {lr:.2e}")
+
+    log(0.0)
+    for epoch in range(args.epochs):
+        batches = make_batches(train_rows, args.max_tokens, epoch + 1)
+        for start in range(0, len(batches), args.accumulation):
+            group = batches[start : start + args.accumulation]
+            answer_tokens, weight_total = group_sizes(group)
+            for batch in group:
+                input_ids, attention_mask, labels, targets, weights = to_device(batch, pad_id, device)
+                hidden = hidden_states(model, input_ids, attention_mask)
+                answer_sum = answer_loss(model, hidden, labels)
+                states = last_prompt_states(hidden, attention_mask, labels)
+                head_sum = head_loss(head, states, targets, weights)
+                combine_losses(answer_sum, head_sum, answer_tokens, weight_total, args.head_weight).backward()
+                answer_total += answer_sum.item()
+                head_total += head_sum.item()
+                tokens += int(attention_mask.sum())
+            answer_count += answer_tokens
+            head_count += weight_total
+            lr = get_learning_rate(step, warm_up_steps=args.warmup, max_steps=max_steps, max_learning_rate=args.lr, min_learning_rate=args.lr / 10)
+            clip_gradients(parameters, args.clip)
+            optimiser.learning_rate = lr
+            optimiser.step()
+            optimiser.zero_grad()
+            step += 1
+            if step % args.eval_interval == 0:
+                log(lr)
+        if args.keep_epochs:
+            epoch_directory = directory / f"epoch-{epoch + 1}"
+            epoch_directory.mkdir()
+            save(model, head, epoch_directory)
+    if step % args.eval_interval:
+        log(lr)
+
+    elapsed = time.time() - started
+    print(f"best val {best_val:.4f}")
+    print(f"{elapsed:.0f} s, {tokens / elapsed:.0f} tokens/s, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")

@@ -26,3 +26,11 @@ def collate_with_targets(batch, pad_id):
     weights = torch.tensor([weight for _, _, _, weight in batch], dtype=torch.float32)
     return input_ids, attention_mask, labels, targets, weights
 
+def pair_weights(examples):
+    buggy = {example["pair"]: len(example["prompt"]) for example in examples if example["kind"] == "real"}
+    fixed = {example["pair"]: len(example["prompt"]) for example in examples if example["kind"] != "real"}
+    longer = {pair: buggy[pair] >= fixed[pair] for pair in buggy}
+    longer_count = sum(longer.values())
+    shorter_count = len(longer) - longer_count
+    weight = {True: len(longer) / (2 * longer_count), False: len(longer) / (2 * shorter_count)}
+    return [weight[longer[example["pair"]]] for example in examples]

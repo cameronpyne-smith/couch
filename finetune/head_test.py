@@ -3,11 +3,15 @@ import math
 import pytest
 import torch
 
-from finetune.head import collate_with_targets, head_loss, last_prompt_states, label_only
+from finetune.head import collate_with_targets, head_loss, last_prompt_states, label_only, pair_weights
 from finetune.sft import IGNORE
 
 
 I = IGNORE
+
+
+def row(pair, kind, length):
+    return {"pair": pair, "kind": kind, "prompt": "x" * length}
 
 
 def test_last_prompt_states_picks_the_last_prompt_token_of_each_row():
@@ -89,3 +93,21 @@ def test_collated_targets_and_weights_work_with_head_loss():
     torch.nn.init.zeros_(head.bias)
     states = torch.tensor([[2.0], [-1.0]])
     assert head_loss(head, states, targets, weights).item() == pytest.approx(4 * math.log(2))
+
+
+def test_pair_weights_give_each_length_direction_half_the_total_weight():
+    examples = [
+        row(0, "real", 5), row(0, "clean", 3),
+        row(1, "real", 2), row(1, "clean", 4),
+        row(2, "real", 2), row(2, "clean", 4),
+        row(3, "real", 2), row(3, "clean", 4),
+    ]
+    assert pair_weights(examples) == pytest.approx([2.0, 2.0, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3])
+
+
+def test_pair_weights_match_rows_by_pair_number_not_by_position():
+    examples = [
+        row(0, "clean", 3), row(1, "clean", 4), row(2, "clean", 4), row(3, "clean", 4),
+        row(1, "real", 2), row(0, "real", 5), row(2, "real", 2), row(3, "real", 2),
+    ]
+    assert pair_weights(examples) == pytest.approx([2.0, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2.0, 2 / 3, 2 / 3])

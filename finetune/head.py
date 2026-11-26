@@ -59,3 +59,8 @@ def with_targets(encoded, examples, weights):
     for (ids, labels), example, weight in zip(encoded, examples, weights):
         rows.append((ids, labels, float(example["kind"] == "real"), weight))
     return rows
+
+def group_sizes(group):
+    answer_tokens = sum(label != IGNORE for batch in group for _, labels, _, _ in batch for label in labels)
+    weights = sum(weight for batch in group for _, _, _, weight in batch)
+    return answer_tokens, weights

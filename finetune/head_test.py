@@ -10,6 +10,7 @@ from finetune.head import (
     last_prompt_states,
     pair_weights,
     with_targets,
+    group_sizes,
 )
 from finetune.sft import IGNORE
 
@@ -151,9 +152,21 @@ def test_with_targets_output_contains_ids_labels_targets_and_weights():
         ([14, 15, 21], [I, I, 21], 0.0, 0.5),
     ]
 
+
 def test_with_targets_raises_with_lists_of_different_lengths():
     encoded = [([11, 12, 13], [I, I, I]), ([14, 15, 21], [I, I, 21])]
     examples = [{"kind": "real"}, {"kind": "clean"}]
     weights = [2.0]
     with pytest.raises(AssertionError):
         with_targets(encoded, examples, weights)
+
+
+def test_group_sizes_counts_the_answer_tokens_and_adds_up_the_weights():
+    batch_1 = [([11, 12, 21, 22], [I, I, 21, 22], 1.0, 0.0)]
+    batch_2 = [([11, 12], [I, I], 1.0, 2.0), ([13, 14], [I, I], 0.0, 0.5)]
+    assert group_sizes([batch_1, batch_2]) == (2, 2.5)
+
+
+def test_group_sizes_with_no_answer_row_has_no_answer_tokens():
+    batch = [([11, 12], [I, I], 1.0, 2.0), ([13, 14], [I, I], 0.0, 0.5)]
+    assert group_sizes([batch]) == (0, 2.5)

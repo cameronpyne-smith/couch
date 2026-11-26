@@ -83,11 +83,19 @@ def token_loss(head, states, targets, chunk=LOSS_CHUNK):
     return sum(losses, torch.zeros((), device=states.device))
 
 
-def compute_loss(model, input_ids, attention_mask, labels):
-    hidden = model.model(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+def hidden_states(model, input_ids, attention_mask):
+    return model.model(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+
+
+def answer_loss(model, hidden, labels):
     targets = labels[:, 1:]
     keep = targets != IGNORE
     return token_loss(model.lm_head, hidden[:, :-1][keep], targets[keep])
+
+
+def compute_loss(model, input_ids, attention_mask, labels):
+    hidden = hidden_states(model, input_ids, attention_mask)
+    return answer_loss(model, hidden, labels)
 
 
 def labelled_tokens(batches):

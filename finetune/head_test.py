@@ -6,6 +6,7 @@ import torch
 from finetune.head import (
     collate_with_targets,
     combine_losses,
+    evaluate,
     head_loss,
     label_only,
     last_prompt_states,
@@ -14,6 +15,7 @@ from finetune.head import (
     with_targets,
     group_sizes,
 )
+from finetune.dpo_test import StandIn
 from finetune.sft import IGNORE
 
 I = IGNORE
@@ -218,3 +220,33 @@ def test_split_by_repo_loses_nothing_and_shares_no_repository():
     kept, held = split_by_repo(examples, {"a", "c"})
     assert len(kept) + len(held) == len(examples)
     assert {example["repo"] for example in kept} & {example["repo"] for example in held} == set()
+
+
+def evaluation_rows():
+    return [
+        ([1, 2, 3, 4], [I, I, 3, 4], 1.0, 0.0),
+        ([1, 2, 3], [I, I, I], 1.0, 2.0),
+        ([4, 5], [I, I], 0.0, 0.5),
+    ]
+
+
+def test_evaluate_gives_log_two_for_a_head_with_no_opinion():
+    torch.manual_seed(0)
+    stand_in = StandIn()
+    head = torch.nn.Linear(4, 1)
+    torch.nn.init.zeros_(head.weight)
+    torch.nn.init.zeros_(head.bias)
+    batches = [[row] for row in evaluation_rows()]
+    _, head_mean = evaluate(stand_in, head, batches, 0, "cpu")
+    assert head_mean == pytest.approx(math.log(2))
+
+
+def test_evaluate_does_not_depend_on_how_the_rows_are_batched():
+    torch.manual_seed(0)
+    stand_in = StandIn()
+    head = torch.nn.Linear(4, 1)
+    apart = evaluate(stand_in, head, [[row] for row in evaluation_rows()], 0, "cpu")
+    together = evaluate(stand_in, head, [evaluation_rows()], 0, "cpu")
+    assert apart[0] == pytest.approx(together[0], abs=1e-5)
+    assert apart[1] == pytest.approx(together[1], abs=1e-5)
+    assert apart[0] > 0

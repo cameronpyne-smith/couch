@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-from finetune.sft import IGNORE, collate
+from finetune.sft import IGNORE, answer_loss, collate, hidden_states
 
 
 def last_prompt_states(hidden, attention_mask, labels):
@@ -78,3 +78,19 @@ def split_by_repo(examples, repos):
     kept = [example for example in examples if example["repo"] not in repos]
     held = [example for example in examples if example["repo"] in repos]
     return kept, held
+
+
+def evaluate(model, head, batches, pad_id, device):
+    answer_tokens, weight_total = group_sizes(batches)
+    answer_sum = 0.0
+    head_sum = 0.0
+    model.eval()
+    with torch.no_grad():
+        for batch in batches:
+            input_ids, attention_mask, labels, targets, weights = tuple(tensor.to(device) for tensor in collate_with_targets(batch, pad_id))
+            hidden = hidden_states(model, input_ids, attention_mask)
+            answer_sum += answer_loss(model, hidden, labels).item()
+            states = last_prompt_states(hidden, attention_mask, labels)
+            head_sum += head_loss(head, states, targets, weights).item()
+    model.train()
+    return answer_sum / max(answer_tokens, 1), head_sum / max(weight_total, 1)

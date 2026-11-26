@@ -1,15 +1,18 @@
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
 
 from finetune.head import (
+    answer_rows,
     collate_with_targets,
     combine_losses,
     evaluate,
     head_loss,
     label_only,
     last_prompt_states,
+    pair_rows,
     pair_weights,
     split_by_repo,
     with_targets,
@@ -250,3 +253,38 @@ def test_evaluate_does_not_depend_on_how_the_rows_are_batched():
     assert apart[0] == pytest.approx(together[0], abs=1e-5)
     assert apart[1] == pytest.approx(together[1], abs=1e-5)
     assert apart[0] > 0
+
+
+class StandInTokeniser:
+    eos_token_id = 9
+
+    def apply_chat_template(self, messages, **kwargs):
+        return [1, 2, 3]
+
+    def __call__(self, text, add_special_tokens):
+        return SimpleNamespace(input_ids=[5] * len(text))
+
+
+def example(pair, kind, length):
+    return {"system": "s", "prompt": "x" * length, "answer": "ab", "kind": kind, "pair": pair}
+
+
+def test_answer_rows_keep_their_answer_and_have_weight_zero():
+    rows = answer_rows([example(0, "real", 4)], StandInTokeniser())
+    assert rows == [([1, 2, 3, 5, 5, 9], [I, I, I, 5, 5, 9], 1.0, 0.0)]
+
+
+def test_pair_rows_have_no_answer_tokens_and_carry_the_pair_weights():
+    examples = [
+        example(0, "real", 5),
+        example(0, "clean", 3),
+        example(1, "real", 2),
+        example(1, "clean", 4),
+        example(2, "real", 2),
+        example(2, "clean", 4),
+    ]
+    rows = pair_rows(examples, StandInTokeniser())
+    assert [ids for ids, _, _, _ in rows] == [[1, 2, 3]] * 6
+    assert [labels for _, labels, _, _ in rows] == [[I, I, I]] * 6
+    assert [target for _, _, target, _ in rows] == [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    assert [weight for _, _, _, weight in rows] == pytest.approx([1.5, 1.5, 0.75, 0.75, 0.75, 0.75])

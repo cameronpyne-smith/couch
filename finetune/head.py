@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-from finetune.sft import IGNORE, answer_loss, collate, hidden_states
+from finetune.sft import IGNORE, answer_loss, collate, encode, hidden_states
 
 
 def last_prompt_states(hidden, attention_mask, labels):
@@ -94,3 +94,13 @@ def evaluate(model, head, batches, pad_id, device):
             head_sum += head_loss(head, states, targets, weights).item()
     model.train()
     return answer_sum / max(answer_tokens, 1), head_sum / max(weight_total, 1)
+
+
+def answer_rows(examples, tokeniser):
+    encoded = [encode(example, tokeniser) for example in examples]
+    return with_targets(encoded, examples, [0.0] * len(examples))
+
+
+def pair_rows(examples, tokeniser):
+    encoded = [label_only(*encode(example, tokeniser)) for example in examples]
+    return with_targets(encoded, examples, pair_weights(examples))

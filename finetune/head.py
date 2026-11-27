@@ -143,8 +143,10 @@ def train(args):
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()
     head = torch.nn.Linear(model.config.hidden_size, 1).to(device)
-    parameters = trainable + list(head.parameters())
-    optimiser = AdamW(parameters, weight_decay=0.0)
+    head_parameters = list(head.parameters())
+    parameters = trainable + head_parameters
+    optimiser = AdamW(trainable, weight_decay=0.0)
+    head_optimiser = AdamW(head_parameters, weight_decay=0.0)
     directory = make_directory(args.output_dir)
     print("run", directory, "optimiser steps", max_steps, "trainable", sum(p.numel() for p in parameters) / 1e6, "M")
     print("train rows", len(train_rows), "answer", len(answers), "pair", len(pairs), "val rows", len(val_rows), "val pair", len(pairs_val))
@@ -193,8 +195,11 @@ def train(args):
             lr = get_learning_rate(step, warm_up_steps=args.warmup, max_steps=max_steps, max_learning_rate=args.lr, min_learning_rate=args.lr / 10)
             clip_gradients(parameters, args.clip)
             optimiser.learning_rate = lr
+            head_optimiser.learning_rate = lr * args.head_lr / args.lr
             optimiser.step()
+            head_optimiser.step()
             optimiser.zero_grad()
+            head_optimiser.zero_grad()
             step += 1
             if step % args.eval_interval == 0:
                 log(lr)
@@ -225,6 +230,7 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", type=Path, required=True, help="minimal-pair training file")
     parser.add_argument("--val-repos", type=str, nargs="+", required=True, help="repositories held back whole for validation")
     parser.add_argument("--head-weight", type=float, default=1.0, help="how much the head loss counts against the answer loss")
+    parser.add_argument("--head-lr", type=float, default=1e-5, help="peak learning rate for the head; it follows the same warm-up and decay as --lr")
     parser.add_argument("--limit", type=int, help="keep only the first LIMIT rows of each list of examples, for trial runs; must be even")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--model", type=str, default=MODEL)

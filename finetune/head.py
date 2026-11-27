@@ -143,6 +143,8 @@ def train(args):
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()
     head = torch.nn.Linear(model.config.hidden_size, 1).to(device)
+    torch.nn.init.zeros_(head.weight)
+    torch.nn.init.zeros_(head.bias)
     head_parameters = list(head.parameters())
     parameters = trainable + head_parameters
     optimiser = AdamW(trainable, weight_decay=0.0)

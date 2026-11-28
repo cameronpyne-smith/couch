@@ -15,8 +15,8 @@ RULE = (
 SCHEMA = boolean_schema("match")
 
 
-def match(reference, candidate):
-    return ask(RULE, f"Reference finding:\n{reference[:1500]}\n\nCandidate finding:\n{candidate[:1500]}", SCHEMA)["match"]
+def match(reference, candidate, reference_chars=1500):
+    return ask(RULE, f"Reference finding:\n{reference[:reference_chars]}\n\nCandidate finding:\n{candidate[:1500]}", SCHEMA)["match"]
 
 
 def judge(rows):

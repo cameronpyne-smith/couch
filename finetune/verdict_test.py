@@ -2,7 +2,7 @@ import math
 
 import torch
 
-from finetune.verdict import choice_ids, choice_probability, marker_step, parse_verdict, verdict_probability
+from finetune.verdict import after_token, choice_ids, choice_probability, marker_step, parse_verdict, verdict_probability
 
 VOCAB = ["Ver", "dict", ":", " break", " no", "break", "no", " ", " something"]
 
@@ -58,3 +58,13 @@ def test_parse_verdict_prefers_the_longer_choice():
     assert parse_verdict("reasoning\n\nVerdict: no break\n", "Verdict:", ("break", "no break")) == "no break"
     assert parse_verdict("Verdict: break\n\nfinding", "Verdict:", ("break", "no break")) == "break"
     assert parse_verdict("never concluded", "Verdict:", ("break", "no break")) is None
+
+
+def test_after_token_keeps_only_what_follows_the_first_occurrence():
+    generated = [0, 1, 7, 2, 3, 7, 4]
+    scores = ["a", "b", "c", "d", "e", "f", "g"]
+    assert after_token(generated, scores, 7) == ([2, 3, 7, 4], ["d", "e", "f", "g"])
+
+
+def test_after_token_is_none_when_the_token_never_appears():
+    assert after_token([0, 1, 2], ["a", "b", "c"], 7) is None

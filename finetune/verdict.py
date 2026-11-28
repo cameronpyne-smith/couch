@@ -26,6 +26,13 @@ def parse_verdict(text, marker, choices):
     return match.group(1) if match else None
 
 
+def after_token(generated_ids, scores, token_id):
+    if token_id not in generated_ids:
+        return None
+    cut = generated_ids.index(token_id) + 1
+    return generated_ids[cut:], scores[cut:]
+
+
 def verdict_probability(tokeniser, generated_ids, scores, marker, yes, no):
     step = marker_step(tokeniser, generated_ids, marker)
     if step is None or step >= len(scores):

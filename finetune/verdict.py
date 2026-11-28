@@ -33,6 +33,13 @@ def after_token(generated_ids, scores, token_id):
     return generated_ids[cut:], scores[cut:]
 
 
+def before_any(generated_ids, stop_ids):
+    for index, token in enumerate(generated_ids):
+        if token in stop_ids:
+            return generated_ids[:index]
+    return generated_ids
+
+
 def verdict_probability(tokeniser, generated_ids, scores, marker, yes, no):
     step = marker_step(tokeniser, generated_ids, marker)
     if step is None or step >= len(scores):

@@ -2,7 +2,7 @@ import math
 
 import torch
 
-from finetune.verdict import after_token, choice_ids, choice_probability, marker_step, parse_verdict, verdict_probability
+from finetune.verdict import after_token, before_any, choice_ids, choice_probability, marker_step, parse_verdict, verdict_probability
 
 VOCAB = ["Ver", "dict", ":", " break", " no", "break", "no", " ", " something"]
 
@@ -68,3 +68,11 @@ def test_after_token_keeps_only_what_follows_the_first_occurrence():
 
 def test_after_token_is_none_when_the_token_never_appears():
     assert after_token([0, 1, 2], ["a", "b", "c"], 7) is None
+
+
+def test_before_any_cuts_at_the_first_stop_token():
+    assert before_any([4, 5, 9, 6, 9], {9, 8}) == [4, 5]
+
+
+def test_before_any_keeps_everything_without_a_stop_token():
+    assert before_any([4, 5, 6], {9}) == [4, 5, 6]

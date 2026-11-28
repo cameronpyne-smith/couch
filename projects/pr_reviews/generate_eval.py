@@ -9,7 +9,7 @@ from transformers import AutoTokenizer
 from finetune.first_token import auc, matched_threshold, probability
 from finetune.lora import load_lora_adapter
 from finetune.sft import IGNORE, MODEL, encode, load_examples, load_model
-from finetune.verdict import after_token, parse_verdict, verdict_probability
+from finetune.verdict import after_token, before_any, choice_ids, choice_probability, parse_verdict, verdict_probability
 from projects.pr_reviews.generator import NO_BREAK, OUTPUT
 from projects.pr_reviews.traces import BREAK, VERDICT
 from projects.pr_reviews.traces import NO_BREAK as NO_BREAK_VERDICT
@@ -77,7 +77,15 @@ def verdict_of(tokeniser, generated, scores, think_end=None):
     return text, verdict or "none", 0.5 if p_break is None else 1 - p_break
 
 
-def answer_by_verdict(model, tokeniser, example, device, no_id, max_new_tokens, samples=0, temperature=0.7, think=None, sample_batch=None):
+def forced_p_no(model, tokeniser, prompt, generated):
+    written = before_any(generated, set(tokeniser.all_special_ids))
+    marker = tokeniser("\n\n" + VERDICT, add_special_tokens=False).input_ids
+    ids = torch.cat([prompt[0], torch.tensor(written + marker, device=prompt.device)])[None]
+    logits = model(input_ids=ids).logits[0, -1]
+    return 1 - choice_probability(logits, choice_ids(tokeniser, BREAK), choice_ids(tokeniser, "no"))
+
+
+def answer_by_verdict(model, tokeniser, example, device, no_id, max_new_tokens, samples=0, temperature=0.7, think=None, sample_batch=None, force=False):
     input_ids, prompt_length, loss, _ = score(model, tokeniser, example, device, no_id)
     prompt = input_ids[:, :prompt_length]
     think_end = None
@@ -87,6 +95,9 @@ def answer_by_verdict(model, tokeniser, example, device, no_id, max_new_tokens, 
         think_end = tokeniser.convert_tokens_to_ids(THINK_END)
     output = model.generate(prompt, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tokeniser.pad_token_id, output_scores=True, return_dict_in_generate=True)
     text, verdict, p_no = verdict_of(tokeniser, output.sequences[0, prompt_length:].tolist(), output.scores, think_end)
+    forced = force and verdict == "none"
+    if forced:
+        p_no = forced_p_no(model, tokeniser, prompt, output.sequences[0, prompt_length:].tolist())
     sampled = []
     for start in range(0, samples, sample_batch or samples or 1):
         count = min(sample_batch or samples, samples - start)
@@ -96,21 +107,25 @@ def answer_by_verdict(model, tokeniser, example, device, no_id, max_new_tokens, 
         )
         for k in range(count):
             sample_text, sample_verdict, sample_p_no = verdict_of(tokeniser, output.sequences[k, prompt_length:].tolist(), [step[k : k + 1] for step in output.scores], think_end)
-            sampled.append({"verdict": sample_verdict, "p_no": sample_p_no, "text": sample_text})
+            sample_forced = force and sample_verdict == "none"
+            if sample_forced:
+                sample_p_no = forced_p_no(model, tokeniser, prompt, output.sequences[k, prompt_length:].tolist())
+            sampled.append({"verdict": sample_verdict, "p_no": sample_p_no, "text": sample_text, "forced": sample_forced})
     result = row(example, text, loss, mean([p_no] + [s["p_no"] for s in sampled]), verdict == NO_BREAK_VERDICT, verdict)
     result["p_no_greedy"] = p_no
+    result["forced"] = forced
     result["samples"] = sampled
     return result
 
 
-def run(name, model, tokeniser, examples, device, path, threshold, max_new_tokens=MAX_NEW_TOKENS, mode="first", samples=0, think=None, sample_batch=None):
+def run(name, model, tokeniser, examples, device, path, threshold, max_new_tokens=MAX_NEW_TOKENS, mode="first", samples=0, think=None, sample_batch=None, force=False):
     no_id = tokeniser(NO_BREAK, add_special_tokens=False).input_ids[0]
     model.eval()
     rows = []
     with torch.no_grad(), path.open("w") as handle:
         for index, example in enumerate(examples):
             if mode == "verdict":
-                rows.append(answer_by_verdict(model, tokeniser, example, device, no_id, max_new_tokens, samples, think=think, sample_batch=sample_batch))
+                rows.append(answer_by_verdict(model, tokeniser, example, device, no_id, max_new_tokens, samples, think=think, sample_batch=sample_batch, force=force))
             else:
                 rows.append(answer(model, tokeniser, example, device, no_id, threshold, max_new_tokens))
             handle.write(json.dumps(rows[-1]) + "\n")
@@ -171,6 +186,7 @@ if __name__ == "__main__":
     parser.add_argument("--skip-base", action="store_true", help="answer with the adapter only")
     parser.add_argument("--think", choices=("low", "medium", "xhigh"), help="verdict mode: let the model think first at this reasoning effort; the verdict is read after the thinking ends")
     parser.add_argument("--sample-batch", type=int, help="verdict mode: how many sampled traces to generate at once; lower it when long answers run out of memory")
+    parser.add_argument("--force-verdict", action="store_true", help="verdict mode: when an answer has no verdict line, append the verdict marker and read p(break) there")
     args = parser.parse_args()
 
     device = "cuda"
@@ -184,7 +200,7 @@ if __name__ == "__main__":
     examples = load_examples(args.data / f"{args.split}.jsonl")
     if args.kind:
         examples = [e for e in examples if e["kind"] == args.kind]
-    suffix = ("" if args.split == "val" else f"-{args.split}") + (f"-{args.kind}" if args.kind else "") + ("" if args.max_new_tokens == MAX_NEW_TOKENS else f"-n{args.max_new_tokens}") + ("" if args.mode == "first" else f"-{args.mode}") + (f"-s{args.samples}" if args.samples else "") + (f"-think-{args.think}" if args.think else "") + (f"-{args.data.name}" if args.run_dir else "")
+    suffix = ("" if args.split == "val" else f"-{args.split}") + (f"-{args.kind}" if args.kind else "") + ("" if args.max_new_tokens == MAX_NEW_TOKENS else f"-n{args.max_new_tokens}") + ("" if args.mode == "first" else f"-{args.mode}") + (f"-s{args.samples}" if args.samples else "") + (f"-think-{args.think}" if args.think else "") + ("-forced" if args.force_verdict else "") + (f"-{args.data.name}" if args.run_dir else "")
     if args.limit:
         examples = random.Random(0).sample(examples, args.limit)
 
@@ -197,11 +213,11 @@ if __name__ == "__main__":
         report("base", base)
     else:
         saved.parent.mkdir(parents=True, exist_ok=True)
-        base = run("base", model, tokeniser, examples, device, directory / saved.name if args.limit else saved, args.threshold, args.max_new_tokens, args.mode, args.samples, args.think, args.sample_batch)
+        base = run("base", model, tokeniser, examples, device, directory / saved.name if args.limit else saved, args.threshold, args.max_new_tokens, args.mode, args.samples, args.think, args.sample_batch, args.force_verdict)
     if args.run_dir:
         load_lora_adapter(model, directory / "adapter.pt")
         threshold = match_threshold(model, tokeniser, examples, device, base) if args.match else args.threshold
-        adapter = run("adapter", model, tokeniser, examples, device, directory / f"answers-adapter{suffix}.jsonl", threshold, args.max_new_tokens, args.mode, args.samples, args.think, args.sample_batch)
+        adapter = run("adapter", model, tokeniser, examples, device, directory / f"answers-adapter{suffix}.jsonl", threshold, args.max_new_tokens, args.mode, args.samples, args.think, args.sample_batch, args.force_verdict)
     else:
         adapter = [None] * len(base)
 

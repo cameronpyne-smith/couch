@@ -1,5 +1,6 @@
 import random
 import math
+import statistics
 
 
 def softmax(logits: list[float]) -> list[float]:
@@ -43,7 +44,21 @@ def success_rate(rates, pulls, learning_rate, seeds, use_baseline):
             successes += 1
     return successes / seeds
 
+def update_spread(rates, logits, learning_rate, baseline, samples, seed):
+    rng = random.Random(seed)
+    probabilities = softmax(logits)
+    changes = []
+    for _ in range(samples):
+        choice = choose(probabilities, rng)
+        reward = pull(rates, choice, rng)
+        updated = update(logits, choice, reward, learning_rate, baseline)
+        changes.append([new - old for new, old in zip(updated, logits)])
+    per_arm = list(zip(*changes))
+    return [statistics.mean(arm) for arm in per_arm], [statistics.pvariance(arm) for arm in per_arm]
+
 if __name__ == "__main__":
     print(train([0.2, 0.5, 0.8], 2000, 0.1, seed=0))
     print(success_rate([0.4, 0.5, 0.6], 500, 0.5, 200, use_baseline=False))
     print(success_rate([0.4, 0.5, 0.6], 500, 0.5, 200, use_baseline=True))
+    print(update_spread([0.4, 0.5, 0.6], [0.0, 0.0, 0.0], 0.5, 0.0, 100000, seed=0))
+    print(update_spread([0.4, 0.5, 0.6], [0.0, 0.0, 0.0], 0.5, 0.5, 100000, seed=0))

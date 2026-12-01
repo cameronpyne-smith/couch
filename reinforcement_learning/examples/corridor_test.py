@@ -1,6 +1,6 @@
 import random
 
-from reinforcement_learning.corridor import play, rewards_to_go, step
+from reinforcement_learning.examples.corridor import learn, play, step
 
 
 def test_a_step_right_moves_one_square_and_costs_one():
@@ -30,7 +30,16 @@ def test_an_episode_stops_at_the_limit():
     assert len(moves) == 3
 
 
-def test_each_move_is_credited_with_its_own_reward_and_those_after_it():
-    assert rewards_to_go([1, 0, 2]) == [3, 2, 2]
-    assert rewards_to_go([-1, -1, -1, -1]) == [-4, -3, -2, -1]
-    assert rewards_to_go([]) == []
+def test_learning_brings_games_close_to_the_shortest_path():
+    scores, lengths = learn(5, 300, 0.01, seed=0, limit=50)
+    assert sum(lengths[-20:]) / 20 < 5
+    assert sum(lengths[-20:]) < sum(lengths[:20])
+    for square in range(4):
+        assert scores[square, 1] > scores[square, 0]
+
+
+def test_a_baseline_rescues_a_run_that_gets_stuck_without_one():
+    _, plain = learn(5, 300, 0.05, seed=0, limit=50)
+    _, with_baseline = learn(5, 300, 0.05, seed=0, limit=50, use_baseline=True)
+    assert sum(plain[-50:]) / 50 == 50
+    assert sum(with_baseline[-50:]) / 50 < 5

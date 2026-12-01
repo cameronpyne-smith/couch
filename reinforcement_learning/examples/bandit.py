@@ -1,18 +1,13 @@
 import random
-import math
 import statistics
 
+import torch
 
-def softmax(logits: list[float]) -> list[float]:
-    exponentials = [math.exp(logit) for logit in logits]
-    total = sum(exponentials)
-    return [exponential / total for exponential in exponentials]
+from reinforcement_learning.policy_gradient import choose, softmax
+
 
 def pull(rates, arm, rng) -> int:
     return int(rates[arm] > rng.random())
-
-def choose(probabilities, rng):
-    return rng.choices(range(len(probabilities)), weights=probabilities)[0]
 
 def update(logits, arm, reward, learning_rate, baseline=0.0):
     probabilities = softmax(logits)
@@ -21,6 +16,13 @@ def update(logits, arm, reward, learning_rate, baseline=0.0):
         logit + learning_rate * (reward - baseline) * ((1 if i == arm else 0) - probabilities[i])
         for i, logit in enumerate(logits)
     ]
+
+def autograd_update(logits, arm, reward, learning_rate, baseline=0.0):
+    scores = torch.tensor(logits, dtype=torch.float64, requires_grad=True)
+    log_probabilities = torch.log_softmax(scores, dim=0)
+    loss = -(reward - baseline) * log_probabilities[arm]
+    loss.backward()
+    return (scores - learning_rate * scores.grad).detach().tolist()
 
 def train(rates, pulls, learning_rate, seed, use_baseline=False):
     rng = random.Random(seed)

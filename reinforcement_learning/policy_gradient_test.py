@@ -32,3 +32,17 @@ def test_learning_brings_games_close_to_the_shortest_path():
     assert sum(lengths[-20:]) < sum(lengths[:20])
     for square in range(4):
         assert scores[square, 1] > scores[square, 0]
+
+
+def test_a_baseline_turns_each_credit_into_better_or_worse_than_usual():
+    scores = torch.zeros(5, 2, dtype=torch.float64)
+    moves = [(0, 1, -1), (1, 1, -1), (2, 1, -1), (3, 1, -1)]
+    loss = episode_loss(scores, moves, [-5.0, -4.0, -3.0, -2.0, 0.0])
+    assert math.isclose(loss.item(), -4 * math.log(0.5))
+
+
+def test_a_baseline_rescues_a_run_that_gets_stuck_without_one():
+    _, plain = learn(5, 300, 0.05, seed=0, limit=50)
+    _, with_baseline = learn(5, 300, 0.05, seed=0, limit=50, use_baseline=True)
+    assert sum(plain[-50:]) / 50 == 50
+    assert sum(with_baseline[-50:]) / 50 < 5

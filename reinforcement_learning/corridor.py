@@ -25,3 +25,4 @@ def rewards_to_go(rewards):
     for i in range(len(rewards)):
         totals.append(sum(rewards[i:]))
     return totals
+

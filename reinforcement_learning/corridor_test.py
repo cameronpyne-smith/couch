@@ -1,6 +1,6 @@
 import random
 
-from reinforcement_learning.corridor import play, step
+from reinforcement_learning.corridor import play, rewards_to_go, step
 
 
 def test_a_step_right_moves_one_square_and_costs_one():
@@ -28,3 +28,9 @@ def test_a_player_that_always_goes_right_takes_the_shortest_path():
 def test_an_episode_stops_at_the_limit():
     moves = play([[0.0, 0.0]] * 5, 5, random.Random(0), 3)
     assert len(moves) == 3
+
+
+def test_each_move_is_credited_with_its_own_reward_and_those_after_it():
+    assert rewards_to_go([1, 0, 2]) == [3, 2, 2]
+    assert rewards_to_go([-1, -1, -1, -1]) == [-4, -3, -2, -1]
+    assert rewards_to_go([]) == []

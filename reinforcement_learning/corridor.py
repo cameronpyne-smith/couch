@@ -19,3 +19,9 @@ def play(logits, length, rng, limit):
         if done:
             break
     return moves
+
+def rewards_to_go(rewards):
+    totals = []
+    for i in range(len(rewards)):
+        totals.append(sum(rewards[i:]))
+    return totals

@@ -58,5 +58,5 @@ def test_a_step_down_the_batch_loss_makes_the_rewarded_text_more_likely(model, t
 def test_learn_raises_the_mean_reward(model, tokeniser):
     validation = torch.tensor(tokeniser.encode("\nabcde" * 20))
     history = learn(model, tokeniser, validation, 31, 16, 15, 1e-2)
-    assert [update for update, _, _ in history] == [0, 10, 20, 30]
+    assert [row[0] for row in history] == [0, 10, 20, 30]
     assert history[-1][1] > history[0][1] + 0.3

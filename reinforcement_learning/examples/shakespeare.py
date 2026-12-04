@@ -20,12 +20,14 @@ def sample(model, prompt_ids, count, length):
 def reward(text):
     return text.count("e") / len(text)
 
-def batch_loss(model, ids, rewards):
+def chosen_log_probabilities(model, ids):
     inputs = ids[:, :-1]
     targets = ids[:, 1:]
     log_probabilities = torch.log_softmax(model(inputs), dim=-1)
-    chosen = log_probabilities.gather(dim=-1, index=targets.unsqueeze(-1)).squeeze(-1)
-    per_text = chosen.sum(dim=1)
+    return log_probabilities.gather(dim=-1, index=targets.unsqueeze(-1)).squeeze(-1)
+
+def batch_loss(model, ids, rewards):
+    per_text = chosen_log_probabilities(model, ids).sum(dim=1)
     advantages = rewards - rewards.mean()
     return -(advantages * per_text).mean()
 
@@ -58,3 +60,11 @@ def divergence(model, reference, ids):
         log_q = torch.log_softmax(reference(inputs), dim=-1)
     per_position = (log_p.exp() * (log_p - log_q)).sum(dim=-1)
     return per_position.mean()
+
+def clipped_loss(model, ids, rewards, old_chosen, clip):
+    chosen = chosen_log_probabilities(model, ids)
+    ratio = (chosen - old_chosen).exp()
+    advantages = (rewards - rewards.mean()).unsqueeze(1)
+    unclipped = ratio * advantages
+    clipped = ratio.clamp(1 - clip, 1 + clip) * advantages
+    return -torch.min(unclipped, clipped).mean()

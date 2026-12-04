@@ -1,8 +1,10 @@
+import copy
+
 import pytest
 import torch
 
 from model import GPT, ModelConfig
-from reinforcement_learning.examples.shakespeare import batch_loss, learn, reward, sample
+from reinforcement_learning.examples.shakespeare import batch_loss, chosen_log_probabilities, clipped_loss, divergence, learn, reward, sample
 from tokeniser import Tokeniser
 
 
@@ -60,3 +62,49 @@ def test_learn_raises_the_mean_reward(model, tokeniser):
     history = learn(model, tokeniser, validation, 31, 16, 15, 1e-2)
     assert [row[0] for row in history] == [0, 10, 20, 30]
     assert history[-1][1] > history[0][1] + 0.3
+
+
+def test_divergence_is_zero_against_an_identical_copy_and_positive_after_the_model_moves(model, tokeniser):
+    reference = copy.deepcopy(model)
+    ids = sample(model, torch.tensor([tokeniser.encode("\n")]), 4, 10)
+    assert divergence(model, reference, ids).item() == 0.0
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter += 0.1 * torch.randn_like(parameter)
+    assert divergence(model, reference, ids).item() > 0.0
+
+
+def gradients(model, loss):
+    model.zero_grad()
+    loss.backward()
+    return torch.cat([parameter.grad.flatten() for parameter in model.parameters() if parameter.grad is not None])
+
+
+def test_clipped_loss_starts_at_zero_with_the_gradient_of_batch_loss_per_character(model, tokeniser):
+    ids = sample(model, torch.tensor([tokeniser.encode("\n")]), 4, 10)
+    rewards = torch.tensor([0.1, 0.4, 0.2, 0.9])
+    old_chosen = chosen_log_probabilities(model, ids).detach()
+    loss = clipped_loss(model, ids, rewards, old_chosen, 0.2)
+    assert loss.item() == pytest.approx(0.0, abs=1e-6)
+    clipped = gradients(model, loss)
+    plain = gradients(model, batch_loss(model, ids, rewards))
+    assert torch.allclose(clipped, plain / 10, atol=1e-6)
+
+
+def test_clipped_loss_stops_pushing_a_character_that_has_moved_past_the_clip(model, tokeniser):
+    ids = torch.tensor([tokeniser.encode("\nee"), tokeniser.encode("\nab")])
+    rewards = torch.tensor([1.0, 0.0])
+    now = chosen_log_probabilities(model, ids).detach()
+    far = torch.tensor([[-0.5], [0.5]])
+    loss = clipped_loss(model, ids, rewards, now + far, 0.2)
+    assert loss.item() == pytest.approx(-(0.5 * 1.2 - 0.5 * 0.8) / 2, abs=1e-6)
+    assert gradients(model, loss).abs().max().item() == 0.0
+
+
+def test_clipped_loss_still_corrects_a_character_that_moved_the_wrong_way(model, tokeniser):
+    ids = torch.tensor([tokeniser.encode("\nee"), tokeniser.encode("\nab")])
+    rewards = torch.tensor([1.0, 0.0])
+    now = chosen_log_probabilities(model, ids).detach()
+    wrong = torch.tensor([[0.5], [-0.5]])
+    loss = clipped_loss(model, ids, rewards, now + wrong, 0.2)
+    assert gradients(model, loss).abs().max().item() > 0.0

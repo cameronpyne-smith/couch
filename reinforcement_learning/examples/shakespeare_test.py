@@ -108,3 +108,16 @@ def test_clipped_loss_still_corrects_a_character_that_moved_the_wrong_way(model,
     wrong = torch.tensor([[0.5], [-0.5]])
     loss = clipped_loss(model, ids, rewards, now + wrong, 0.2)
     assert gradients(model, loss).abs().max().item() > 0.0
+
+
+def test_learn_with_a_clip_and_several_passes_raises_the_mean_reward(model, tokeniser):
+    validation = torch.tensor(tokeniser.encode("\nabcde" * 20))
+    history = learn(model, tokeniser, validation, 31, 16, 15, 1e-2, clip=0.2, passes=4)
+    assert history[-1][1] > history[0][1] + 0.3
+
+
+def test_a_large_penalty_keeps_learn_near_the_starting_model(model, tokeniser):
+    validation = torch.tensor(tokeniser.encode("\nabcde" * 20))
+    free = learn(copy.deepcopy(model), tokeniser, validation, 21, 16, 15, 1e-2)
+    held = learn(copy.deepcopy(model), tokeniser, validation, 21, 16, 15, 1e-2, penalty=100.0)
+    assert held[-1][3] < free[-1][3] / 5

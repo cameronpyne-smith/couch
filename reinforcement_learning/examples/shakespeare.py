@@ -31,7 +31,7 @@ def batch_loss(model, ids, rewards):
     advantages = rewards - rewards.mean()
     return -(advantages * per_text).mean()
 
-def learn(model, tokeniser, validation, updates, count, length, learning_rate, penalty=0.0):
+def learn(model, tokeniser, validation, updates, count, length, learning_rate, penalty=0.0, clip=None, passes=1):
     device = next(model.parameters()).device
     optimiser = AdamW(model.parameters(), learning_rate=learning_rate, weight_decay=0.0)
     prompt_ids = torch.tensor([tokeniser.encode("\n")], device=device)
@@ -41,10 +41,16 @@ def learn(model, tokeniser, validation, updates, count, length, learning_rate, p
         ids = sample(model, prompt_ids, count, length)
         texts = [tokeniser.decode(row.tolist()) for row in ids]
         rewards = torch.tensor([reward(text) for text in texts], device=device)
-        loss = batch_loss(model, ids, rewards) + (penalty * divergence(model, reference, ids))
-        optimiser.zero_grad()
-        loss.backward()
-        optimiser.step()
+        old_chosen = chosen_log_probabilities(model, ids).detach()
+        for _ in range(passes):
+            if clip is None:
+                loss = batch_loss(model, ids, rewards)
+            else:
+                loss = clipped_loss(model, ids, rewards, old_chosen, clip)
+            loss = loss + penalty * divergence(model, reference, ids)
+            optimiser.zero_grad()
+            loss.backward()
+            optimiser.step()
         if update % 10 == 0:
             held_out = estimate_loss(model, validation, model.config, 32, device, n_batches=5)
             model.eval()

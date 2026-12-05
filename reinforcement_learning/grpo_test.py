@@ -2,7 +2,8 @@ import pytest
 import torch
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
-from reinforcement_learning.grpo import answer_log_probabilities, answer_mask, clipped_loss, group_advantages, sample_group
+from optimiser import AdamW
+from reinforcement_learning.grpo import answer_log_probabilities, answer_mask, clipped_loss, group_advantages, sample_group, update
 
 END = 1
 PAD = 0
@@ -118,3 +119,15 @@ def test_samples_are_drawn_from_the_same_probabilities_we_score_them_with(model)
     with torch.no_grad():
         expected = torch.softmax(model(input_ids=prompt_ids).logits[0, -1], dim=-1)
     assert torch.allclose(observed, expected, atol=0.03)
+
+
+def test_updates_raise_the_mean_reward(model):
+    optimiser = AdamW(model.parameters(), learning_rate=1e-2, weight_decay=0.0)
+    prompt_ids = torch.tensor([[2, 3, 4]])
+
+    def score(answer):
+        return (answer == 5).float().mean().item()
+
+    torch.manual_seed(0)
+    means = [update(model, optimiser, prompt_ids, score, count=8, max_new_tokens=6, end_ids=[END], pad_id=PAD, clip=0.2, passes=2) for _ in range(60)]
+    assert sum(means[-10:]) / 10 > sum(means[:10]) / 10 + 0.3

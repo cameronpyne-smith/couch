@@ -93,6 +93,29 @@ def gold_for(fix):
     return "\n\n".join(parts)
 
 
+def confirmed_gold(repo, fix_commit, path, claim):
+    subject = git(repo, "log", "-1", "--format=%s", fix_commit).strip()
+    diff = git(repo, "show", "--format=", fix_commit, "--", path).strip() or git(repo, "show", "--format=", fix_commit).strip()
+    return f"Fixed later by commit {fix_commit[:10]}: {subject}\n\nFault: {claim}\n\nFix diff:\n```diff\n{diff[:MAX_FIX_DIFF_CHARS]}\n```"
+
+
+def apply_confirmed(rows, confirmed, gold=confirmed_gold):
+    by_key = {}
+    for entry in confirmed:
+        by_key.setdefault((entry["repo"], entry["commit"], entry["path"], str(entry["line"])), []).append(entry)
+    out = []
+    for row in rows:
+        entries = by_key.get((row["repo"], row["commit"], row["path"], str(row["line"])), [])
+        bugs = [{"source": "mined", "fix_commit": row["fix_commit"], "gold": row["gold"]}] if row.get("fix_pr") else []
+        for entry in entries:
+            if entry["status"] == "fixed" and all(entry["fix_commit"] != bug["fix_commit"] for bug in bugs):
+                bugs.append({"source": "confirmed", "fix_commit": entry["fix_commit"], "gold": gold(row["repo"], entry["fix_commit"], row["path"], entry["claim"])})
+        new = {**row, "bugs": bugs, "kind": "real" if bugs else "clean", "suspect": any(entry["status"] == "unfixed" for entry in entries)}
+        new["gold"] = new["answer"] = bugs[0]["gold"] if bugs else NO_BREAK
+        out.append(new)
+    return out
+
+
 def build_real(fix):
     if not fix.get("introduced_commit") or fix["introduced_commit"] == fix["fix_commit"]:
         return None, "no introducing commit"
@@ -255,7 +278,9 @@ def stats():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("stats", "build"))
+    parser.add_argument("command", choices=("stats", "build", "apply-confirmed"))
+    parser.add_argument("--split", type=Path, help="apply-confirmed: the split to rewrite in place")
+    parser.add_argument("--confirmed", type=Path, help="apply-confirmed: bugs confirmed after mining, one per line")
     parser.add_argument("--val-repos", nargs="*", default=[])
     parser.add_argument("--clean-share", type=float, default=0.35)
     parser.add_argument("--seed", type=int, default=0)
@@ -264,5 +289,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.command == "stats":
         stats()
+    elif args.command == "apply-confirmed":
+        rows = apply_confirmed(load(args.split), load(args.confirmed))
+        write_jsonl(args.split, rows)
+        print(dict(Counter(row["kind"] for row in rows)), "extra bugs", sum(len(row["bugs"]) - bool(row.get("fix_pr")) for row in rows), "suspect", sum(row["suspect"] for row in rows))
     else:
         build(set(args.val_repos), args.clean_share, args.seed, args.per_repo, args.extend)

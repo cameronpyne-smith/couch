@@ -55,3 +55,9 @@ def test_applying_twice_changes_nothing_and_removing_an_entry_restores_the_row()
     assert apply_confirmed(once, confirmed, fake_gold) == once
     restored = apply_confirmed(once, [], fake_gold)
     assert (restored[0]["kind"], restored[0]["gold"], restored[0]["bugs"]) == ("clean", "no break", [])
+
+
+def test_a_built_row_without_a_gold_field_uses_its_answer_as_the_mined_reference():
+    row = {key: value for key, value in mined_row().items() if key != "gold"}
+    rows = apply_confirmed([row], [], fake_gold)
+    assert rows[0]["bugs"][0]["gold"] == "mined fix"

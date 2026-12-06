@@ -106,7 +106,7 @@ def apply_confirmed(rows, confirmed, gold=confirmed_gold):
     out = []
     for row in rows:
         entries = by_key.get((row["repo"], row["commit"], row["path"], str(row["line"])), [])
-        bugs = [{"source": "mined", "fix_commit": row["fix_commit"], "gold": row["gold"]}] if row.get("fix_pr") else []
+        bugs = [{"source": "mined", "fix_commit": row["fix_commit"], "gold": row.get("gold", row["answer"])}] if row.get("fix_pr") else []
         for entry in entries:
             if entry["status"] == "fixed" and all(entry["fix_commit"] != bug["fix_commit"] for bug in bugs):
                 bugs.append({"source": "confirmed", "fix_commit": entry["fix_commit"], "gold": gold(row["repo"], entry["fix_commit"], row["path"], entry["claim"])})

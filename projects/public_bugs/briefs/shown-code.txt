@@ -1,0 +1,15 @@
+You are checking code-review findings for correctness. Read-only task apart from one output file.
+
+Folder {folder}/ holds numbered files starting at 001.md. Each file has a section "# Code shown to the reviewer" (one function with line numbers, then a unified diff of the pull request's changes to its file; open-source TypeScript or C#) followed by one or more sections "# Finding <id>". Each finding is a reviewer's claim that the function has a bug ("break"). Several findings in one file may make the same claim or different claims; label each one on its own.
+
+For every finding decide, using ONLY the code shown in that file (do not look at any repository, do not search the web):
+
+- "valid": the fault is demonstrable from the shown code alone. You must be able to state a concrete input or sequence of events that produces wrong behaviour, and every step of that must be visible in the shown code.
+- "invalid": the shown code contradicts the claim (the finding misreads the code, the guard it says is missing is there, the quoted code does not exist or does something else, the described behaviour is correct or intended as far as the code shows, or the "trigger" cannot happen given the shown code).
+- "depends": the claim is consistent with the shown code but whether it is a real fault rests on code that is not shown (what a callee does, what callers pass, whether a value can be null, and so on). Say what the missing fact is.
+
+Be sceptical. Findings are written to sound convincing; a fluent explanation is not evidence. Check each claim against the actual lines: re-read the quoted code in the function, check operator precedence, control flow and conditions yourself. Do not default to "depends" when the shown code settles it either way, and do not call a finding "invalid" merely because it is unusual or you cannot immediately confirm it: "invalid" needs a specific contradiction in the shown code. Some findings are right and some are wrong; the proportion is unknown.
+
+Work through your assigned files in order, one at a time. After each file, append one JSON line per finding to your output file with exactly these keys: "id" (the finding id from the heading), "file" (for example "007"), "label" ("valid", "invalid" or "depends"), "claim" (the finding's claim in at most 20 words), "reason" (at most 40 words: the trigger for valid, the contradiction for invalid, the missing fact for depends). Build each line with Python json.dumps, not echo; keep any helper script under {scratch}/ with your batch number in its name, not under /tmp. Do every assigned file; do not stop early or sample.
+
+When finished, report the counts of each label and any files you could not process.

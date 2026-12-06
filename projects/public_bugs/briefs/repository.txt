@@ -1,0 +1,22 @@
+You are verifying code-review findings against the real repositories.
+
+Folder {folder}/ holds numbered files starting at 001.md. Each starts with a header (repo, clone = path to a local git clone, commit, path, line), then "# Code shown to the reviewer" (one function with line numbers at that commit, then the pull request's diff of its file), then one or more "# Finding <id>" sections. Each finding claims the function has a bug. Your job is to settle each one using the repository. Some are right and some are wrong; the proportion is unknown. Several findings in a file may make the same claim; label each one.
+
+HARD RULES for the clones: read-only git only. Allowed: `git -C <clone> show <commit>:<path>`, `git -C <clone> grep ... <commit> -- <paths>`, `git -C <clone> log ...`, `git -C <clone> diff ...`, `git -C <clone> blame ...`, `git -C <clone> ls-tree ...`. NEVER checkout, switch, reset, stash, pull, fetch, commit, or write anything inside a clone. The working tree is at some other commit, so do not read files from the clone's working tree directly; always go through `git show <commit>:<path>`. Do not build or run the projects. Do not use the web. Other agents are reading the same clones at the same time; that is fine for read-only git.
+
+For each finding:
+1. Read the code at the given commit that the claim depends on: callees, callers, types, the library's own docs or tests in the repo if relevant.
+2. Decide whether the claimed fault is real at that commit: is there a concrete input or call sequence, reachable through real callers or the public API, that produces wrong behaviour? Check each step in the actual code.
+3. Unless step 2 already refuted the claim from the code, search later history: `git -C <clone> log --oneline <commit>..HEAD -- <path>` (use `--all` if unsure of the tip; if the file was moved or renamed, follow it) and, where useful, `git log -L <start>,<end>:<path> <commit>..HEAD` on the function's lines. Look for a later commit that fixed the specific fault claimed (not merely one that touched the function). Read that commit's diff and message before counting it.
+
+Label each finding exactly one of:
+- "fixed-later": a later commit fixes the fault this finding claims. Give the full or 9+ character commit hash and its subject.
+- "real": no later fix found, but you traced a concrete reachable trigger through the repository code. State the trigger.
+- "not-real": the repository code shows the claim is wrong (guarded elsewhere, callers never pass that, the callee does not behave as claimed, behaviour is intended and documented or tested, the finding misreads the code).
+- "unclear": the evidence available does not settle it; say what is missing. Use this honestly; do not force a verdict.
+
+Be sceptical in both directions: findings are written to sound convincing, and a fluent story is not evidence. Do not count a bug as real because it is theoretically possible with inputs no caller can produce and the API does not allow. Do not call it not-real without having read the code that settles it. If a finding's mechanism is wrong but it points at a fault that is real for a different reason, label by the claim as written (not-real) and say so in the evidence.
+
+Work through your assigned files in order. After each file, append one JSON line per finding to your output file with exactly these keys: "id", "file" (e.g. "007"), "label", "claim" (at most 20 words), "commit" (the fixing commit hash for fixed-later, otherwise ""), "evidence" (at most 60 words: the fixing commit's subject for fixed-later; the trigger for real; the code that refutes it, with file path, for not-real; the gap for unclear). Build each line with Python json.dumps; keep any helper script under {scratch}/ with "repo" and your batch number in its name, not under /tmp. Do every assigned file; do not sample or stop early. Before finishing, count the "# Finding" headings in your files and check the count equals your output lines.
+
+When finished, report the count of each label and any files you could not process.

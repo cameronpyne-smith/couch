@@ -60,19 +60,40 @@ def test_only_break_answers_on_buggy_rows_are_judged():
         return text == "right"
 
     rows = [row("real", ["wrong", "right", "right"], ["break", "no break", "break"]), row("clean", ["x", "y", "z"], ["break", "break", "no break"])]
-    marks = mark(rows, judge)
+    marks = mark(rows, rows, judge)
     assert asked == ["wrong", "right"]
-    assert marks == [{"kind": "real", "breaks": [True, False, True], "hits": [False, False, True]}, {"kind": "clean", "breaks": [True, True, False], "hits": [False, False, False]}]
+    assert [m["breaks"] for m in marks] == [[True, False, True], [True, True, False]]
+    assert [m["hits"] for m in marks] == [[False, False, True], [False, False, False]]
+    assert [m["known"] for m in marks] == [m["hits"] for m in marks]
+
+
+def test_a_match_to_any_listed_bug_is_a_hit_but_only_the_mined_fix_is_known():
+    rows = [row("real", ["other", "mined", "neither"], ["break", "break", "break"])]
+    split = [dict(rows[0], bugs=[{"source": "mined", "gold": "mined"}, {"source": "confirmed", "gold": "other"}])]
+    marks = mark(rows, split, lambda reference, text: reference == text)
+    assert marks[0]["hits"] == [True, True, False]
+    assert marks[0]["known"] == [False, True, False]
+
+
+def test_the_split_decides_the_kind_not_the_answers_file():
+    rows = [row("clean", ["found", "x", "y"], ["break", "no break", "no break"])]
+    split = [dict(rows[0], kind="real", bugs=[{"source": "confirmed", "gold": "found"}])]
+    marks = mark(rows, split, lambda reference, text: reference == text)
+    assert (marks[0]["kind"], marks[0]["mined"], marks[0]["hits"][0]) == ("real", False, True)
+
+
+def blank(kind, breaks, hits, known=None, mined=None, suspect=False):
+    return {"kind": kind, "mined": kind == "real" if mined is None else mined, "suspect": suspect, "breaks": breaks, "hits": hits, "known": hits if known is None else known}
 
 
 def test_summary_counts_recall_at_one_and_three_and_noise():
     marks = [
-        {"kind": "real", "breaks": [True, True, True], "hits": [True, False, False]},
-        {"kind": "real", "breaks": [True, True, True], "hits": [False, False, True]},
-        {"kind": "real", "breaks": [False, False, False], "hits": [False, False, False]},
-        {"kind": "real", "breaks": [True, None, False], "hits": [False, False, False]},
-        {"kind": "clean", "breaks": [True, True, False], "hits": [False, False, False]},
-        {"kind": "clean", "breaks": [False, False, False], "hits": [False, False, False]},
+        blank("real", [True, True, True], [True, False, False]),
+        blank("real", [True, True, True], [False, False, True]),
+        blank("real", [False, False, False], [False, False, False]),
+        blank("real", [True, None, False], [False, False, False]),
+        blank("clean", [True, True, False], [False, False, False]),
+        blank("clean", [False, False, False], [False, False, False]),
     ]
     s = summary(marks)
     assert (s["recall_1"]["count"], s["recall_1"]["total"]) == (1, 4)
@@ -82,6 +103,20 @@ def test_summary_counts_recall_at_one_and_three_and_noise():
     assert (s["noise_mean"]["total"], s["noise_mean"]["mean"]) == (2, 1.0)
     assert math.isclose(s["noise_mean"]["error"], math.sqrt(2) / math.sqrt(2))
     assert s["unreadable"] == 1
+
+
+def test_summary_keeps_known_fix_recall_apart_and_leaves_suspect_rows_out_of_noise():
+    marks = [
+        blank("real", [True, True, True], [True, False, False], known=[False, False, False]),
+        blank("real", [True, True, True], [True, False, False], mined=False),
+        blank("clean", [True, True, True], [False, False, False], suspect=True),
+        blank("clean", [False, False, False], [False, False, False]),
+        blank("clean", [False, True, False], [False, False, False]),
+    ]
+    s = summary(marks)
+    assert (s["recall_1"]["count"], s["recall_1"]["total"]) == (2, 2)
+    assert (s["known_1"]["count"], s["known_1"]["total"]) == (0, 1)
+    assert (s["noise_greedy"]["count"], s["noise_greedy"]["total"]) == (0, 2)
 
 
 def test_judge_asks_once_and_reads_its_cache_back(tmp_path):
@@ -104,8 +139,9 @@ def test_cache_sits_beside_the_answers():
 
 
 def test_same_rows_needs_the_same_functions_in_the_same_order():
-    split = [{"kind": "real", "repo": "r", "number": 1, "gold": "a"}, {"kind": "clean", "repo": "r", "number": 1, "gold": "no break"}]
+    split = [{"kind": "real", "repo": "r", "number": 1, "gold": "a"}, {"kind": "clean", "repo": "r", "number": 2, "gold": "no break"}]
     assert same_rows([dict(s, generated="") for s in split], split)
+    assert same_rows([dict(s, kind="clean", gold="old") for s in split], split)
     assert not same_rows(split[::-1], split)
     assert not same_rows(split[:1], split)
 

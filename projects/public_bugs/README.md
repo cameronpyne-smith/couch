@@ -28,6 +28,7 @@ Repositories: C# Polly, FluentValidation (dropped, too few fixes), Humanizer, Np
 |---|---|
 | `dataset.py` | from the mined fixes: blame to the introducing commit, locate the enclosing function there with tree-sitter, render the prompt with that commit's diff; from the merges: clean functions in files no later fix touched; split by repository with a per-repository cap. `stats` summarises the mined rows. |
 | `traces.py` | packets for the teacher, writer assignments, check bundles, assembly (drops unreachable, disagree, rejected and generated or docs-site paths), and the `sft` split at a chosen real share. |
+| `recall.py` | scores saved answers on a held-out split: the first three answers per function, each `break` answer judged by a local model against every bug listed for that function. Reports recall against any listed bug, recall against the mined fix alone, and noise on clean functions. |
 | `pairs.py` | chosen and rejected answer pairs for `finetune.dpo` from sampled answers: by verdict (optionally balanced by kind) or by reader verdicts on which answers name the fixed defect, with a holdout by function. |
 
 ```

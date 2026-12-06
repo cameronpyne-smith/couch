@@ -12,7 +12,7 @@ from finetune.verdict import parse_verdict
 from projects.pr_reviews.generate_eval import is_no_break
 from projects.pr_reviews.judge import match
 from projects.pr_reviews.traces import BREAK, NO_BREAK, VERDICT
-from projects.public_bugs.pairs import KEYS, MATCH, load_verdicts
+from projects.public_bugs.pairs import MATCH, load_verdicts
 
 CHOICES = (BREAK, NO_BREAK)
 TOP = 3
@@ -72,14 +72,24 @@ class Judge:
         return self.known[key]
 
 
-def mark(rows, judge, top=TOP):
+def references(row):
+    if "bugs" in row:
+        return row["bugs"]
+    return [{"source": "mined", "gold": row["gold"]}] if row["kind"] == "real" else []
+
+
+def mark(rows, split, judge, top=TOP):
     marks = []
-    for row in rows:
+    for row, example in zip(rows, split):
         chosen = answers(row)[:top]
         assert len(chosen) == top, (row["repo"], row["number"], len(chosen))
         breaks = [is_break(answer) for answer in chosen]
-        hits = [bool(broken) and row["kind"] == "real" and judge(row["gold"], answer["text"]) for broken, answer in zip(breaks, chosen)]
-        marks.append({"kind": row["kind"], "breaks": breaks, "hits": hits})
+        listed = references(example)
+        mined = [bug for bug in listed if bug["source"] == "mined"]
+        others = [bug for bug in listed if bug["source"] != "mined"]
+        known = [bool(broken) and any(judge(bug["gold"], answer["text"]) for bug in mined) for broken, answer in zip(breaks, chosen)]
+        hits = [found or (bool(broken) and any(judge(bug["gold"], answer["text"]) for bug in others)) for found, broken, answer in zip(known, breaks, chosen)]
+        marks.append({"kind": example["kind"], "mined": bool(mined), "suspect": example.get("suspect", False), "breaks": breaks, "known": known, "hits": hits})
     return marks
 
 
@@ -90,11 +100,14 @@ def share(count, total):
 
 def summary(marks):
     real = [m for m in marks if m["kind"] == "real"]
-    clean = [m for m in marks if m["kind"] == "clean"]
+    mined = [m for m in marks if m["mined"]]
+    clean = [m for m in marks if m["kind"] == "clean" and not m["suspect"]]
     per_clean = [sum(bool(b) for b in m["breaks"]) for m in clean]
     return {
         "recall_1": share(sum(m["hits"][0] for m in real), len(real)),
         "recall_k": share(sum(any(m["hits"]) for m in real), len(real)),
+        "known_1": share(sum(m["known"][0] for m in mined), len(mined)),
+        "known_k": share(sum(any(m["known"]) for m in mined), len(mined)),
         "noise_greedy": share(sum(bool(m["breaks"][0]) for m in clean), len(clean)),
         "noise_mean": {"total": sum(per_clean), "rows": len(clean), "mean": statistics.mean(per_clean), "error": statistics.stdev(per_clean) / math.sqrt(len(clean))},
         "unreadable": sum(b is None for m in marks for b in m["breaks"]),
@@ -102,8 +115,7 @@ def summary(marks):
 
 
 def same_rows(rows, split):
-    keys = KEYS + ("gold",)
-    return len(rows) == len(split) and all(all(r[key] == s[key] for key in keys) for r, s in zip(rows, split))
+    return len(rows) == len(split) and all(r["repo"] == s["repo"] and str(r["number"]) == str(s["number"]) for r, s in zip(rows, split))
 
 
 def format_share(value):
@@ -111,12 +123,12 @@ def format_share(value):
 
 
 def table(summaries):
-    header = f"| model | recall@1 | recall@{TOP} | clean greedy break | break answers per clean row (of {TOP}) | unreadable |"
-    lines = [header, "|" + "---|" * 6]
+    header = f"| model | any listed bug @1 | any listed bug @{TOP} | known fix @1 | known fix @{TOP} | clean greedy break | break answers per clean row (of {TOP}) | unreadable |"
+    lines = [header, "|" + "---|" * 8]
     for name, s in summaries.items():
         noise = s["noise_mean"]
         lines.append(
-            f"| {name} | {format_share(s['recall_1'])} | {format_share(s['recall_k'])} | {format_share(s['noise_greedy'])}"
+            f"| {name} | {format_share(s['recall_1'])} | {format_share(s['recall_k'])} | {format_share(s['known_1'])} | {format_share(s['known_k'])} | {format_share(s['noise_greedy'])}"
             f" | {noise['mean']:.2f} ({noise['total']}/{noise['rows']}) ± {noise['error']:.2f} | {s['unreadable']} |"
         )
     return "\n".join(lines)
@@ -151,10 +163,11 @@ def run_table(args):
         assert same_rows(rows, split), f"{path} is not on {args.split}"
         judge = Judge(cache_path(path, args.whole_reference), whole_match if args.whole_reference else match)
         started = time.time()
-        summaries[name] = summary(mark(rows, judge))
+        summaries[name] = summary(mark(rows, split, judge))
         print(f"{name}: {judge.calls} new judgements in {time.time() - started:.0f} s, cache {judge.path}", flush=True)
     real = sum(r["kind"] == "real" for r in split)
-    print(f"{real} buggy rows, {len(split) - real} clean rows")
+    suspect = sum(r["kind"] == "clean" and r.get("suspect", False) for r in split)
+    print(f"{real} buggy rows, {len(split) - real - suspect} clean rows, {suspect} clean rows left out as suspect")
     print(table(summaries))
 
 
@@ -177,7 +190,7 @@ def run_check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    measure = commands.add_parser("table", help="recall and noise for each answers file, judged against the known fix")
+    measure = commands.add_parser("table", help="recall and noise for each answers file, judged against every bug listed for the function")
     measure.add_argument("--split", type=Path, required=True, help="the split the answers were generated on; rows must match it in order")
     measure.add_argument("answers", nargs="+", help="NAME=PATH of an answers file")
     check = commands.add_parser("check", help="agreement of the local judge with reader verdicts on the same answers")

@@ -1,7 +1,7 @@
 import math
 from pathlib import Path
 
-from projects.public_bugs.recall import CANDIDATE_CHARS, Judge, agreement, answers, cache_path, candidate, is_break, mark, reader_items, same_rows, summary
+from projects.public_bugs.recall import CANDIDATE_CHARS, Judge, agreement, answers, cache_path, candidate, is_break, mark, reader_items, same_rows, summary, table
 
 
 def answer(text="reasoning", verdict=None, forced=False, p_no=0.5):
@@ -82,8 +82,28 @@ def test_the_split_decides_the_kind_not_the_answers_file():
     assert (marks[0]["kind"], marks[0]["mined"], marks[0]["hits"][0]) == ("real", False, True)
 
 
-def blank(kind, breaks, hits, known=None, mined=None, suspect=False):
-    return {"kind": kind, "mined": kind == "real" if mined is None else mined, "suspect": suspect, "breaks": breaks, "hits": hits, "known": hits if known is None else known}
+def test_only_a_match_to_a_bug_tagged_visible_is_seen():
+    rows = [row("real", ["hidden", "shown", "neither"], ["break", "break", "break"])]
+    split = [dict(rows[0], bugs=[{"source": "mined", "gold": "hidden", "reach": "needs-context"}, {"source": "confirmed", "gold": "shown", "reach": "visible"}])]
+    marks = mark(rows, split, lambda reference, text: reference == text)
+    assert marks[0]["hits"] == [True, True, False]
+    assert marks[0]["seen"] == [False, True, False]
+    assert (marks[0]["visible"], marks[0]["unfounded"]) == (True, False)
+
+
+def test_a_row_is_unfounded_only_when_every_listed_bug_is_not_a_bug_or_elsewhere():
+    rows = [row("real", ["a", "b", "c"], ["break", "no break", "no break"])]
+    tags = [["not-a-bug", "elsewhere"], ["not-a-bug", "needs-context"], ["not-a-bug", None]]
+    splits = [[dict(rows[0], bugs=[{"source": "mined", "gold": "x", "reach": tag} for tag in pair])] for pair in tags]
+    assert [mark(rows, split, lambda reference, text: False)[0]["unfounded"] for split in splits] == [True, False, False]
+    assert mark(rows, [dict(rows[0], kind="clean", bugs=[])], lambda reference, text: False)[0]["unfounded"] is False
+
+
+def blank(kind, breaks, hits, known=None, mined=None, suspect=False, seen=None, unfounded=False):
+    return {
+        "kind": kind, "mined": kind == "real" if mined is None else mined, "suspect": suspect, "visible": seen is not None, "unfounded": unfounded,
+        "breaks": breaks, "hits": hits, "known": hits if known is None else known, "seen": seen or [False] * len(breaks),
+    }
 
 
 def test_summary_counts_recall_at_one_and_three_and_noise():
@@ -117,6 +137,26 @@ def test_summary_keeps_known_fix_recall_apart_and_leaves_suspect_rows_out_of_noi
     assert (s["recall_1"]["count"], s["recall_1"]["total"]) == (2, 2)
     assert (s["known_1"]["count"], s["known_1"]["total"]) == (0, 1)
     assert (s["noise_greedy"]["count"], s["noise_greedy"]["total"]) == (0, 2)
+
+
+def test_summary_scores_visible_rows_apart_and_counts_unfounded_rows_as_clean():
+    marks = [
+        blank("real", [True, True, True], [True, True, False], seen=[False, True, False]),
+        blank("real", [True, False, False], [False, False, False], seen=[False, False, False]),
+        blank("real", [True, True, False], [True, False, False]),
+        blank("real", [True, False, False], [False, False, False], unfounded=True),
+        blank("clean", [False, False, False], [False, False, False]),
+    ]
+    s = summary(marks)
+    assert (s["visible_1"]["count"], s["visible_k"]["count"], s["visible_k"]["total"]) == (0, 1, 2)
+    assert (s["recall_1"]["count"], s["recall_1"]["total"]) == (2, 4)
+    assert (s["noise_greedy"]["count"], s["noise_greedy"]["total"]) == (1, 2)
+
+
+def test_a_split_without_tags_has_no_visible_rows():
+    s = summary([blank("real", [True, True, True], [True, False, False]), blank("clean", [False, False, False], [False] * 3), blank("clean", [True, False, False], [False] * 3)])
+    assert s["visible_1"] == {"count": 0, "total": 0, "rate": None, "error": None}
+    assert "no rows" in table({"m": s})
 
 
 def test_judge_asks_once_and_reads_its_cache_back(tmp_path):

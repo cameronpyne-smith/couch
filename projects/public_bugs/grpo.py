@@ -97,17 +97,41 @@ def old_log_probabilities(model, encoded_groups):
         return [[chosen_log_probabilities(model, ids, prompt_length) for ids, prompt_length in encoded] for encoded in encoded_groups]
 
 
-def accumulate(model, encoded, old, advantages, clip):
+def accumulate(model, encoded, old, advantages, clip, answer_norm=None):
     tokens = sum(len(chosen) for chosen in old)
+    parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    kept = [parameter.grad for parameter in parameters]
     total = 0.0
     for (ids, prompt_length), old_chosen, advantage in zip(encoded, old, advantages):
         if advantage == 0:
             continue
         chosen = chosen_log_probabilities(model, ids, prompt_length)
         loss = clipped_loss(chosen[None], old_chosen[None], advantage[None], torch.ones_like(chosen)[None], clip) * len(chosen) / tokens
-        loss.backward()
+        if answer_norm is None:
+            loss.backward()
+        else:
+            kept = capped(parameters, kept, loss, answer_norm * abs(advantage.item()) * len(chosen) / tokens)
         total += loss.item()
     return total
+
+
+def capped(parameters, kept, loss, limit):
+    for parameter in parameters:
+        parameter.grad = None
+    loss.backward()
+    grads = [parameter.grad for parameter in parameters]
+    norm = sum(grad.float().pow(2).sum().item() for grad in grads if grad is not None) ** 0.5
+    scale = min(1.0, limit / norm) if norm > 0 else 1.0
+    kept = [combined(before, grad, scale) for before, grad in zip(kept, grads)]
+    for parameter, grad in zip(parameters, kept):
+        parameter.grad = grad
+    return kept
+
+
+def combined(before, grad, scale):
+    if grad is None:
+        return before
+    return grad * scale if before is None else before + grad * scale
 
 
 def movement(old, new, advantages):
@@ -153,7 +177,7 @@ def run_update(args):
         total = 0.0
         for start in range(0, len(order), args.accumulation):
             for index in order[start : start + args.accumulation]:
-                total += accumulate(model, encoded_groups[index], old[index], advantages[index], args.clip)
+                total += accumulate(model, encoded_groups[index], old[index], advantages[index], args.clip, args.answer_norm)
             clip_gradients(trainable, args.max_norm)
             optimiser.step()
             optimiser.zero_grad()
@@ -197,6 +221,7 @@ if __name__ == "__main__":
     update.add_argument("--passes", type=int, default=2)
     update.add_argument("--clip", type=float, default=0.2)
     update.add_argument("--max-norm", type=float, default=1.0)
+    update.add_argument("--answer-norm", type=float, help="largest gradient norm one answer may add, per unit of advantage; unset for no limit")
     update.add_argument("--accumulation", type=int, default=4, help="groups per optimiser step")
     update.add_argument("--max-tokens", type=int, default=3072)
     update.add_argument("--limit", type=int, help="use only the first groups, for a smoke test")

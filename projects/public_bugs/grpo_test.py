@@ -78,6 +78,42 @@ def test_one_answer_at_a_time_gives_the_gradient_of_the_whole_group(model):
         assert torch.allclose(one, together, atol=1e-6)
 
 
+def gradient_norm(model):
+    return sum(p.grad.pow(2).sum().item() for p in model.parameters() if p.grad is not None) ** 0.5
+
+
+def test_a_limit_no_answer_reaches_leaves_the_gradient_unchanged(model):
+    encoded = [([2, 3, 4, 5, 6], 3), ([2, 3, 4, 7, 5], 3)]
+    advantages = torch.tensor([1.0, -1.0])
+    old = [chosen - 0.05 for chosen in old_log_probabilities(model, [encoded])[0]]
+    accumulate(model, encoded, old, advantages, clip=0.2)
+    plain = [p.grad.clone() for p in model.parameters()]
+    model.zero_grad()
+    accumulate(model, encoded, old, advantages, clip=0.2, answer_norm=1e6)
+    for one, other in zip(plain, (p.grad for p in model.parameters())):
+        assert torch.allclose(one, other, atol=1e-6)
+
+
+def test_an_answer_over_the_limit_adds_exactly_the_limit(model):
+    encoded = [([2, 3, 4, 5, 6], 3)]
+    advantages = torch.tensor([2.0])
+    old = [chosen - 0.05 for chosen in old_log_probabilities(model, [encoded])[0]]
+    accumulate(model, encoded, old, advantages, clip=0.2)
+    assert gradient_norm(model) > 2e-3
+    model.zero_grad()
+    accumulate(model, encoded, old, advantages, clip=0.2, answer_norm=1e-3)
+    assert gradient_norm(model) == pytest.approx(2e-3, rel=1e-4)
+
+
+def test_a_limited_answer_adds_to_the_gradient_already_there(model):
+    encoded = [([2, 3, 4, 5, 6], 3)]
+    advantages = torch.tensor([1.0])
+    old = [chosen - 0.05 for chosen in old_log_probabilities(model, [encoded])[0]]
+    accumulate(model, encoded, old, advantages, clip=0.2, answer_norm=1e-3)
+    accumulate(model, encoded, old, advantages, clip=0.2, answer_norm=1e-3)
+    assert gradient_norm(model) == pytest.approx(2e-3, rel=1e-4)
+
+
 def test_a_long_answer_weighs_by_its_tokens_in_the_group(model):
     encoded = [([2, 3, 4, 5, 6, 7], 3), ([2, 3, 4, 7], 3)]
     advantages = torch.tensor([1.0, -1.0])

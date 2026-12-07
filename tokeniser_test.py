@@ -1,6 +1,6 @@
 import pytest
 
-from tokeniser import Tokeniser
+from tokeniser import Tokeniser, pair_counts, word_counts
 
 TEXT = "hello"
 
@@ -25,3 +25,25 @@ def test_ids_follow_sorted_character_order(tokeniser):
 def test_unknown_character_raises(tokeniser):
     with pytest.raises(KeyError):
         tokeniser.encode("x")
+
+
+def test_each_distinct_word_is_counted_as_characters_with_a_leading_space():
+    assert word_counts(["pay sam", "pay tax"]) == {(" ", "p", "a", "y"): 2, (" ", "s", "a", "m"): 1, (" ", "t", "a", "x"): 1}
+
+
+def test_any_run_of_whitespace_separates_words():
+    assert word_counts(["  pay   sam "]) == {(" ", "p", "a", "y"): 1, (" ", "s", "a", "m"): 1}
+
+
+def test_a_pair_is_counted_once_for_every_occurrence_of_its_word():
+    pairs = pair_counts({(" ", "p", "a", "y"): 2, (" ", "t", "a", "x"): 1})
+    assert pairs == {(" ", "p"): 2, ("p", "a"): 2, ("a", "y"): 2, (" ", "t"): 1, ("t", "a"): 1, ("a", "x"): 1}
+
+
+def test_a_pair_shared_by_two_words_adds_their_counts():
+    assert pair_counts({(" ", "p", "a"): 2, (" ", "p", "i"): 3})[(" ", "p")] == 5
+
+
+def test_no_pair_spans_two_words():
+    pairs = pair_counts(word_counts(["pay sam", "pay tax"]))
+    assert all(right != " " for _, right in pairs)

@@ -1,4 +1,5 @@
 import argparse
+import gc
 import json
 import random
 import time
@@ -42,22 +43,35 @@ def sampled_answers(model, tokeniser, example, count, max_new_tokens, temperatur
     return [{"text": text, "verdict": parse_verdict(text, VERDICT, (BREAK, NO_BREAK)) or "none", "forced": False, "p_no": 0.5} for text in texts]
 
 
+def sampled_within_memory(model, tokeniser, example, args):
+    size = args.count
+    while True:
+        try:
+            parts = [min(size, args.count - start) for start in range(0, args.count, size)]
+            return sum((sampled_answers(model, tokeniser, example, count, args.max_new_tokens, args.temperature, args.top_p) for count in parts), [])
+        except torch.OutOfMemoryError:
+            if size == 1:
+                raise
+        size = max(1, size // 2)
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
 def run_sample(args):
     tokeniser = AutoTokenizer.from_pretrained(args.model)
     split = load_examples(args.split)
+    done = load_examples(args.answers) if args.answers.exists() else []
+    assert same_rows(done, split[: len(done)]), f"{args.answers} does not start with the rows of {args.split}"
     model, _ = load_model(args.rank, args.alpha, "cuda", args.model, args.bits)
     load_lora_adapter(model, args.run_dir / "adapter.pt")
     model.eval()
-    torch.manual_seed(args.seed)
+    torch.manual_seed(args.seed + len(done))
     started = time.time()
-    with args.answers.open("w") as handle:
+    with args.answers.open("a") as handle:
         for index, example in enumerate(split):
-            try:
-                sampled = sampled_answers(model, tokeniser, example, args.count, args.max_new_tokens, args.temperature, args.top_p)
-            except torch.OutOfMemoryError:
-                torch.cuda.empty_cache()
-                half = args.count // 2
-                sampled = sum((sampled_answers(model, tokeniser, example, count, args.max_new_tokens, args.temperature, args.top_p) for count in (half, args.count - half)), [])
+            if index < len(done):
+                continue
+            sampled = sampled_within_memory(model, tokeniser, example, args)
             handle.write(json.dumps({"kind": example["kind"], "repo": example["repo"], "number": example["number"], "samples": sampled}) + "\n")
             handle.flush()
             if index % 20 == 0:

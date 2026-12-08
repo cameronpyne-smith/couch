@@ -29,3 +29,70 @@ def pair_counts(words):
         for pair in zip(word, word[1:]):
             table[pair] += count
     return table
+
+
+def merged_word(word, pair):
+    left, right = pair
+    new = []
+    j = 0
+    while j < len(word):
+        if j + 1 < len(word) and word[j] == left and word[j + 1] == right:
+            new.append(left + right)
+            j += 2
+        else:
+            new.append(word[j])
+            j += 1
+    return tuple(new)
+
+
+def merge(words, pair):
+    table = Counter()
+    for word, count in words.items():
+        table[merged_word(word, pair)] += count
+    return table
+
+def train_merges(sentences, count):
+    words = word_counts(sentences)
+    merges = []
+    for _ in range(count):
+        pairs = pair_counts(words)
+        if not pairs:
+            break
+        best = max(pairs, key=lambda pair: (pairs[pair], pair))
+        words = merge(words, best)
+        merges.append(best)
+    return merges
+
+
+class BytePairTokeniser:
+    PAD = 0
+    UNKNOWN = 1
+
+    def __init__(self, sentences, merge_count):
+        self.merges = train_merges(sentences, merge_count)
+        self.ranks = {pair: rank for rank, pair in enumerate(self.merges)}
+        characters = sorted(set(" " + "".join(sentences)) - set("\t\n\r"))
+        self.tokens = ["<pad>", "<unknown>"] + characters + [left + right for left, right in self.merges]
+        self.token_to_id_map = {token: i for i, token in enumerate(self.tokens)}
+        self.vocab_size = len(self.tokens)
+        self.cache = {}
+
+    def pieces(self, word):
+        tokens = tuple(" " + word)
+        while len(tokens) > 1:
+            best = min(zip(tokens, tokens[1:]), key=lambda pair: self.ranks.get(pair, len(self.ranks)))
+            if best not in self.ranks:
+                break
+            tokens = merged_word(tokens, best)
+        return tokens
+
+    def encode_word(self, word: str) -> list[int]:
+        if word not in self.cache:
+            self.cache[word] = [self.token_to_id_map.get(token, self.UNKNOWN) for token in self.pieces(word)]
+        return self.cache[word]
+
+    def encode(self, text: str) -> list[int]:
+        return [i for word in text.split() for i in self.encode_word(word)]
+
+    def decode(self, numbers: list[int]) -> str:
+        return "".join(self.tokens[i] for i in numbers).removeprefix(" ")

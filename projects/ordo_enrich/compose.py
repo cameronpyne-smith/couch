@@ -13,6 +13,13 @@ MONTHS = {"january": "jan", "february": "feb", "march": "mar", "april": "apr", "
 NUMBERS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 8: "eight", 10: "ten", 12: "twelve"}
 UNITS = ["day", "week", "month", "year"]
 TIMES = ["9am", "8am", "10am", "noon", "1pm", "5pm", "6pm", "9:30", "14:00", "17:30", "8pm"]
+SEASONS = ["spring", "summer", "autumn", "winter"]
+OCCASIONS = ["Christmas", "Easter", "Christmas Eve", "New Year", "the new year", "Q1", "Q2", "Q3", "Q4"]
+EVENTS = ["meeting", "release", "deploy", "audit", "wedding", "trip", "party", "sprint", "review", "demo", "launch", "inspection", "appointment", "interview", "exam", "conference", "meetup", "renewal", "holiday", "deadline", "visit", "service", "departure", "handover"]
+CLAUSES = ["I go on leave", "we fly", "it expires", "they arrive", "it goes back", "term starts", "the offer ends", "we move", "the guests arrive", "it runs out", "the sale ends", "we exchange"]
+LAST_THINGS = ["one", "time", "order", "service", "clean", "review", "renewal", "visit", "run", "test", "check", "switch", "report", "fix", "rebuild", "session", "payment", "change", "top-up", "backup"]
+LARGE_COUNTS = [7, 14, 18, 24, 30, 36, 48, 60, 90]
+PARTS = ["morning", "afternoon", "evening", "night"]
 NAMES = ["John", "Priya", "Sam", "Helen", "Dave", "Aisha", "Tom", "Kate", "Marek", "Fred"]
 
 TAILS = [
@@ -44,6 +51,41 @@ TRAP_TAILS = [
     "for {name}'s {Month} trip",
     "and compare it with the {Month} statement",
     "before the {Weekday} quiz team notices",
+    "about the {Weekday} {event}",
+    "for the {Month} {event}",
+    "from the {Weekday} {event} notes",
+    "in the night mode settings",
+    "with the weekend rates",
+    "for date night",
+    "on the daily planner page",
+    "using last year's notes",
+    "from {name}'s morning email",
+    "for the {Season} catalogue",
+    "in the Christmas folder",
+    "at the weekend market stall",
+    "before the {event}",
+    "after the {event}",
+    "by the next {event}",
+    "once the {event} is over",
+    "before {name} goes on leave",
+    "ahead of the {event}",
+    "the night before",
+    "each payday",
+    "after the holidays",
+    "before term starts",
+    "by the end of the sprint",
+    "the day after each {event}",
+]
+TRAP_HEADS = [
+    "{Weekday} {event} prep:",
+    "Re the {Month} {event}:",
+    "For the weekend project,",
+    "{Month} newsletter:",
+    "For the {Weekday} club,",
+    "Night shift notes:",
+    "{Season} wardrobe:",
+    "For the annual report,",
+    "Daily standup:",
 ]
 
 
@@ -80,10 +122,34 @@ def span(rng, units=UNITS):
     unit = rng.choice(units)
     if rng.random() < 0.1:
         return "a fortnight"
+    if rng.random() < 0.12:
+        return f"{rng.choice(['a couple of', 'a few', 'the next few', 'the next couple of'])} {unit}s"
+    if rng.random() < 0.15:
+        return f"{rng.choice(LARGE_COUNTS)} {rng.choice(['hour', 'day', 'month']) if unit == 'year' else unit}s"
     if rng.random() < 0.25:
         return rng.choice([f"a {unit}", f"1 {unit}", f"one {unit}"])
     count = rng.choice(list(NUMBERS))
     return f"{count if rng.random() < 0.7 else NUMBERS[count]} {unit}s"
+
+
+def season(rng):
+    return cased(rng, rng.choice(SEASONS)) if rng.random() < 0.5 else rng.choice(OCCASIONS)
+
+
+def event(rng):
+    return rng.choice(EVENTS)
+
+
+def occasion(rng):
+    return rng.choice([f"the {event(rng)} {rng.choice(['on ' + weekday(rng), 'on ' + day(rng), 'on ' + date(rng), 'in ' + month(rng)])}", f"{weekday(rng)}'s {event(rng)}"])
+
+
+def happening(rng):
+    return f"{rng.choice(CLAUSES)} {rng.choice(['on ' + day(rng), 'on ' + weekday(rng), 'in ' + month(rng)])}"
+
+
+def anchored(rng):
+    return occasion(rng) if rng.random() < 0.6 else happening(rng)
 
 
 def moment(rng):
@@ -107,6 +173,22 @@ def due_phrase(rng):
             lambda: f"at {rng.choice(TIMES)} {rng.choice(['tomorrow', 'on ' + weekday(rng), weekday(rng), 'today'])}",
             lambda: f"{rng.choice(['tomorrow', weekday(rng), 'on ' + weekday(rng)])} at {rng.choice(TIMES)}",
             lambda: f"a week on {weekday(rng)}",
+            lambda: f"for {moment(rng)}",
+            lambda: f"{rng.choice(['by', 'before', 'by the', 'before the', 'in time for', 'this', 'next'])} {season(rng)}",
+            lambda: f"by the end of the {rng.choice(['quarter', 'day'] + SEASONS)}",
+            lambda: f"{rng.choice(['by', 'before', 'at'])} {rng.choice(TIMES + ['4pm', '3pm', '11am', 'lunchtime', 'lunch', 'midday', 'midnight'])}",
+            lambda: rng.choice(["by lunchtime tomorrow", "later today", "in the morning", "by close of play", "by end of play", "asap today", "eow", "eod", "first thing"]),
+            lambda: f"{rng.choice(['by close of play', 'first thing', 'by lunchtime', 'early', 'late'])} {weekday(rng)}",
+            lambda: f"{rng.choice(['in early', 'in mid', 'in late', 'early', 'late', 'mid'])} {month(rng)}",
+            lambda: f"{rng.choice(['early', 'late', 'later', 'sometime'])} {rng.choice(['next week', 'next month', 'this week', 'this month'])}",
+            lambda: f"{rng.choice(['before', 'by', 'ahead of', 'in time for'])} {occasion(rng)}",
+            lambda: f"{rng.choice(['before', 'by the time'])} {happening(rng)}",
+            lambda: f"the {rng.choice(['day', 'night', 'week', 'morning', 'evening'])} before {anchored(rng)}",
+            lambda: f"{rng.choice([2, 12, 24, 48, 72])} hours before {anchored(rng)}",
+            lambda: f"the following {rng.choice([weekday(rng), 'week', 'month'])}",
+            lambda: f"{weekday(rng)} week",
+            lambda: f"{rng.choice(['deadline', 'due', 'due by', 'due on'])} {moment(rng)}",
+            lambda: f"between {rng.randint(7, 11)} and {rng.randint(12, 18)} on {weekday(rng)}",
         ]
     )()
 
@@ -121,6 +203,8 @@ def start_phrase(rng):
             lambda: f"after {day(rng)}",
             lambda: f"from {moment(rng)} onwards",
             lambda: f"starting from {moment(rng)}",
+            lambda: f"{rng.choice(['from', 'from next', 'starting', 'not before', 'after', 'from the', 'after the'])} {season(rng)}",
+            lambda: f"after the {event(rng)} {rng.choice(['in ' + month(rng), 'on ' + day(rng), 'on ' + weekday(rng)])}",
         ]
     )()
 
@@ -141,6 +225,17 @@ def every_phrase(rng):
             lambda: f"{rng.choice(['on the last day', 'at the end', 'at the start', 'on the first'])} of {rng.choice(['every', 'each'])} month",
             lambda: f"every year on {date(rng)}",
             lambda: f"every {month(rng)}",
+            lambda: f"every {rng.choice(LARGE_COUNTS)} {rng.choice(['days', 'hours', 'weeks'])}",
+            lambda: f"every {rng.choice(['few', 'couple of'])} {rng.choice(UNITS)}s",
+            lambda: f"{rng.choice(['every', 'each'])} {rng.choice(['quarter', 'fortnight'] + SEASONS)}",
+            lambda: f"{rng.choice(['once', 'twice'])} a {rng.choice(['quarter', 'fortnight'])}",
+            lambda: f"{rng.choice(['three', 'four', 'five', '3', '4', '5'])} times a {rng.choice(['day', 'week', 'month', 'year'])}",
+            lambda: f"on {weekday(rng)} {rng.choice(PARTS)}s",
+            lambda: f"on the {rng.choice(['first', 'last', '1st', '15th', ordinal(rng)])} of {rng.choice(['each', 'every', 'the'])} month",
+            lambda: f"{rng.choice(['on the ', ''])}{rng.choice(['first', 'second', 'third', 'last'])} {weekday(rng)} of {rng.choice(['the', 'each', 'every'])} month",
+            lambda: f"every {rng.choice(['second', 'third', 'first', 'last'])} {weekday(rng)}",
+            lambda: f"alternate {weekday(rng)}s",
+            lambda: rng.choice(["weekdays", "at weekends", "every weekday morning", "nightly", "hourly"]),
         ]
     )()
 
@@ -151,13 +246,17 @@ def after_phrase(rng):
             lambda: f"{span(rng)} after {rng.choice(['the last one', 'the last time', 'each time', 'it was last done', 'I last did it', 'finishing'])}",
             lambda: f"every {span(rng).removeprefix('a ').removeprefix('1 ').removeprefix('one ')} {rng.choice(['since the last time', 'from when it was last done', 'after the last one'])}",
             lambda: f"again {span(rng)} after it's done",
+            lambda: f"{span(rng)} {rng.choice(['after', 'since', 'from'])} the {rng.choice(['last', 'previous'])} {rng.choice(LAST_THINGS)}",
         ]
     )()
 
 
+def filled(rng, template):
+    return template.format(name=rng.choice(NAMES), Weekday=rng.choice(list(WEEKDAYS)).capitalize(), Month=rng.choice(list(MONTHS)).capitalize(), Season=rng.choice(SEASONS).capitalize(), event=rng.choice(EVENTS))
+
+
 def tail(rng, trap):
-    template = rng.choice(TRAP_TAILS if trap else TAILS)
-    return template.format(name=rng.choice(NAMES), Weekday=rng.choice(list(WEEKDAYS)).capitalize(), Month=rng.choice(list(MONTHS)).capitalize())
+    return filled(rng, rng.choice(TRAP_TAILS if trap else TAILS))
 
 
 def sentence_start(text):
@@ -183,18 +282,21 @@ def phrases(rng):
 
 def layout(rng, core, found):
     core = core.rstrip(". ")
-    extra = [(tail(rng, rng.random() < 0.6), NOTHING)] if rng.random() < 0.25 else []
+    extra = [(tail(rng, rng.random() < 0.6), NOTHING)] if rng.random() < (0.25 if found else 0.4) else []
+    where = rng.choices(["end", "start", "middle"], weights=[70, 12, 18])[0] if found else "none"
+    head = [(filled(rng, rng.choice(TRAP_HEADS)), NOTHING)] if where != "start" and rng.random() < 0.08 else []
+    if head:
+        core = mid_sentence(core)
     if not found:
-        return "none", [(core, NOTHING)] + extra
+        return where, head + [(core, NOTHING)] + extra
     first, rest = found[0], found[1:]
-    where = rng.choices(["end", "start", "middle"], weights=[70, 12, 18])[0]
     if where == "start":
         opener = sentence_start(first[0]) + ("," if rng.random() < 0.3 else "")
         return where, [(opener, first[1]), (mid_sentence(core), NOTHING)] + extra + rest
     if where == "middle":
         extra = extra or [(tail(rng, rng.random() < 0.6), NOTHING)]
-        return where, [(core, NOTHING), first] + extra + rest
-    return where, [(core, NOTHING)] + extra + [first] + rest
+        return where, head + [(core, NOTHING), first] + extra + rest
+    return where, head + [(core, NOTHING)] + extra + [first] + rest
 
 
 def compose(row, rng):
@@ -215,9 +317,11 @@ def labels(row):
 def tagged(row):
     task = row["task"]
     spans = []
+    marked = [field for field in FIELDS if row.get(field)]
+    unresolvable = bool(row.get("vague")) and len(marked) == 1
     for field, tag in FIELDS.items():
         phrase = row.get(field) or ""
-        if phrase:
+        if phrase and not unresolvable:
             start = task.find(phrase)
             assert start >= 0, f"{phrase!r} is not in {task!r}"
             spans.append((start, start + len(phrase), tag))
@@ -227,7 +331,7 @@ def tagged(row):
         assert len(inside) < 2, f"two phrases share {match.group()!r} in {task!r}"
         words.append(match.group())
         tags.append(inside[0] if inside else NOTHING)
-    return {"task": task, "words": words, "tags": tags, "recur_kind": row["recur_kind"], "layout": row.get("group", "free"), **labels(row)}
+    return {"task": task, "words": words, "tags": tags, "recur_kind": "" if unresolvable else row["recur_kind"], "layout": row.get("group", "free"), "vague": bool(row.get("vague")) and not unresolvable, **labels(row)}
 
 
 def split_cores(cores, rng):
@@ -235,6 +339,13 @@ def split_cores(cores, rng):
     rng.shuffle(order)
     tenth = len(order) // 10
     return {"test": order[:tenth], "val": order[tenth : 2 * tenth], "train": order[2 * tenth :]}
+
+
+def written_split(rows, rng, copies):
+    rows = [row for row in map(tagged, rows) if not row["vague"]]
+    rng.shuffle(rows)
+    tenth = len(rows) // 10
+    return rows[tenth:] * copies, rows[:tenth]
 
 
 def write(path, records):
@@ -256,6 +367,9 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--variants", type=int, default=8, help="composed sentences per date-free task")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--written", type=Path, nargs="+", default=[], help="files of written sentences with their phrases marked; each file is split on its own, nine tenths into train and one tenth kept as written-dev, written-dev-2 and so on, so adding a file never moves a sentence of an earlier one")
+    parser.add_argument("--written-copies", type=int, default=1, help="times each written training sentence is repeated")
+    parser.add_argument("--composed-only", action="store_true", help="write only the composed splits and leave the written sets as they are, so their split never changes with the grammar")
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
@@ -263,10 +377,16 @@ if __name__ == "__main__":
     cores = [row for row in rows if row["kind"] == "cores"]
     free = [tagged(row) for row in rows if row["kind"] == "free"]
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    splits = [written_split(read(path), random.Random(args.seed), args.written_copies) for path in args.written]
+    added = [row for kept, _ in splits for row in kept]
     for name, indices in split_cores(cores, rng).items():
-        write(args.output_dir / f"{name}.jsonl", [{**compose(cores[index], rng), "core": index} for index in indices for _ in range(args.variants)])
+        composed = [{**compose(cores[index], rng), "core": index} for index in indices for _ in range(args.variants)]
+        write(args.output_dir / f"{name}.jsonl", composed + added if name == "train" else composed)
+    for number, (_, held_out) in enumerate(splits, start=1):
+        write(args.output_dir / ("written-dev.jsonl" if number == 1 else f"written-dev-{number}.jsonl"), held_out)
     rng.shuffle(free)
-    write(args.output_dir / "free-dev.jsonl", free[: len(free) // 2])
-    write(args.output_dir / "free-test.jsonl", free[len(free) // 2 :])
-    if args.hard:
+    if not args.composed_only:
+        write(args.output_dir / "free-dev.jsonl", free[: len(free) // 2])
+        write(args.output_dir / "free-test.jsonl", free[len(free) // 2 :])
+    if args.hard and not args.composed_only:
         write(args.output_dir / "hard.jsonl", [tagged(row) for row in read(args.hard)])

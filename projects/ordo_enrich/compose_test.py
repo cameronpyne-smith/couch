@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from projects.ordo_enrich.compose import DUE, NOTHING, RECUR, START, compose, split_cores, tagged
+from projects.ordo_enrich.compose import DUE, NOTHING, RECUR, START, compose, split_cores, tagged, written_split
 
 ROW = {"task": "Pay the May invoice.", "difficulty": "low", "priority": "high", "minutes": 10}
 
@@ -60,3 +60,34 @@ def test_no_task_is_in_two_splits():
     parts = split_cores(list(range(100)), random.Random(0))
     assert sorted(parts["train"] + parts["val"] + parts["test"]) == list(range(100))
     assert (len(parts["test"]), len(parts["val"]), len(parts["train"])) == (10, 10, 80)
+
+
+def written(count):
+    return [{"task": f"Renew pass {number} by friday", "due_phrase": "by friday", "start_phrase": "", "recur_phrase": "", "recur_kind": "", "group": "trap-mixed"} for number in range(count)]
+
+
+def test_no_written_sentence_is_both_trained_on_and_held_out():
+    added, held_out = written_split(written(40), random.Random(0), 3)
+    assert len(held_out) == 4 and len(added) == 36 * 3
+    assert not {row["task"] for row in added} & {row["task"] for row in held_out}
+
+
+def test_a_written_training_sentence_carries_its_tags():
+    added, _ = written_split(written(10), random.Random(0), 1)
+    assert added[0]["tags"] == [NOTHING, NOTHING, NOTHING, DUE, DUE]
+
+
+def test_a_phrase_no_calendar_can_resolve_is_left_untagged():
+    row = {"task": "Hand over the notes before I go on leave", "due_phrase": "before I go on leave", "start_phrase": "", "recur_phrase": "", "recur_kind": "", "vague": True}
+    assert set(tagged(row)["tags"]) == {NOTHING}
+
+
+def test_a_repeat_no_calendar_can_resolve_has_no_kind():
+    row = {"task": "Top up the float each payday", "due_phrase": "", "start_phrase": "", "recur_phrase": "each payday", "recur_kind": "every", "vague": True}
+    assert tagged(row)["recur_kind"] == "" and set(tagged(row)["tags"]) == {NOTHING}
+
+
+def test_a_sentence_with_one_resolvable_and_one_unresolvable_phrase_is_not_trained_on():
+    rows = written(10) + [{"task": "From Monday draft the talk before the meetup", "due_phrase": "before the meetup", "start_phrase": "From Monday", "recur_phrase": "", "recur_kind": "", "vague": True}]
+    added, held_out = written_split(rows, random.Random(0), 1)
+    assert len(added) + len(held_out) == 10

@@ -51,8 +51,7 @@ def merge(words, pair):
         table[merged_word(word, pair)] += count
     return table
 
-def train_merges(sentences, count):
-    words = word_counts(sentences)
+def merges_from(words, count):
     merges = []
     for _ in range(count):
         pairs = pair_counts(words)
@@ -64,15 +63,37 @@ def train_merges(sentences, count):
     return merges
 
 
+def train_merges(sentences, count):
+    return merges_from(word_counts(sentences), count)
+
+
+def vocabulary(merges, characters):
+    return merges, ["<pad>", "<unknown>"] + characters + [left + right for left, right in merges]
+
+
 class BytePairTokeniser:
     PAD = 0
     UNKNOWN = 1
 
     def __init__(self, sentences, merge_count):
-        self.merges = train_merges(sentences, merge_count)
-        self.ranks = {pair: rank for rank, pair in enumerate(self.merges)}
         characters = sorted(set(" " + "".join(sentences)) - set("\t\n\r"))
-        self.tokens = ["<pad>", "<unknown>"] + characters + [left + right for left, right in self.merges]
+        self.load(*vocabulary(train_merges(sentences, merge_count), characters))
+
+    @classmethod
+    def from_parts(cls, merges, tokens):
+        tokeniser = cls.__new__(cls)
+        tokeniser.load(merges, tokens)
+        return tokeniser
+
+    @classmethod
+    def from_word_counts(cls, words, merge_count):
+        characters = sorted({character for word in words for character in word})
+        return cls.from_parts(*vocabulary(merges_from(words, merge_count), characters))
+
+    def load(self, merges, tokens):
+        self.merges = [tuple(pair) for pair in merges]
+        self.ranks = {pair: rank for rank, pair in enumerate(self.merges)}
+        self.tokens = list(tokens)
         self.token_to_id_map = {token: i for i, token in enumerate(self.tokens)}
         self.vocab_size = len(self.tokens)
         self.cache = {}

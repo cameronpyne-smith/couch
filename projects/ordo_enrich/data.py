@@ -51,3 +51,12 @@ def batch(examples):
 def hide_tokens(ids, keep, rate):
     hidden = (torch.rand(ids.shape, device=ids.device) < rate) & keep
     return ids.masked_fill(hidden, BytePairTokeniser.UNKNOWN)
+
+
+def hidden_inputs(ids, keep, rate, vocab_size, generator=None):
+    chosen = (torch.rand(ids.shape, generator=generator, device=ids.device) < rate) & keep
+    how = torch.rand(ids.shape, generator=generator, device=ids.device)
+    other = torch.randint(2, vocab_size, ids.shape, generator=generator, device=ids.device)
+    inputs = ids.masked_fill(chosen & (how < 0.8), BytePairTokeniser.UNKNOWN)
+    inputs = torch.where(chosen & (how >= 0.9), other, inputs)
+    return inputs, ids.masked_fill(~chosen, IGNORE)

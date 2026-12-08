@@ -25,19 +25,32 @@ def save_checkpoint(state, config, tokeniser, step, directory):
     torch.save({"state": state, "config": dataclasses.asdict(config), "class_sizes": CLASS_SIZES, "merges": tokeniser.merges, "tokens": tokeniser.tokens, "step": step}, directory / "checkpoint.pt")
 
 
-def train(data_dir, output_dir, merges=2000, max_steps=3000, batch_size=64, learning_rate=1e-3, warm_up_steps=100, eval_interval=250, layers=4, heads=4, width=128, block_size=128, dropout=0.1, device="cpu", seed=0, hide=0.0, select="val", held_out=("free-dev", "written-dev", "written-dev-2", "written-dev-3", "hard")):
+def load_encoder(model, state):
+    result = model.load_state_dict(state, strict=False)
+    assert not result.unexpected_keys, f"weights the model has no place for: {result.unexpected_keys}"
+    assert all(name.startswith(("tag_head.", "class_heads.")) for name in result.missing_keys), f"encoder weights missing: {result.missing_keys}"
+
+
+def train(data_dir, output_dir, merges=2000, max_steps=3000, batch_size=64, learning_rate=1e-3, warm_up_steps=100, eval_interval=250, layers=4, heads=4, width=128, block_size=128, dropout=0.1, device="cpu", seed=0, hide=0.0, select="val", start_from=None, held_out=("free-dev", "written-dev", "written-dev-2", "written-dev-3", "hard")):
     torch.manual_seed(seed)
     rng = random.Random(seed)
     rows = read(data_dir / "train.jsonl")
     val = read(data_dir / "val.jsonl")
     chooser = val if select == "val" else read(data_dir / f"{select}.jsonl")
-    tokeniser = BytePairTokeniser([" ".join(row["words"]) for row in rows], merges)
+    start = torch.load(start_from, weights_only=False) if start_from else None
+    block_size = start["config"]["block_size"] if start else block_size
+    tokeniser = BytePairTokeniser.from_parts(start["merges"], start["tokens"]) if start else BytePairTokeniser([" ".join(row["words"]) for row in rows], merges)
     examples = [encode_example(row, tokeniser) for row in rows]
     longest = max(len(example["ids"]) for example in examples)
     assert longest <= block_size, f"a training sentence has {longest} tokens, more than block size {block_size}"
 
     config = ModelConfig(vocab_size=tokeniser.vocab_size, block_size=block_size, n_layer=layers, n_head=heads, n_embedding_dimension=width, dropout=dropout)
-    model = Enricher(config, CLASS_SIZES).to(device)
+    if start:
+        config = ModelConfig(**{**start["config"], "dropout": dropout})
+    model = Enricher(config, CLASS_SIZES)
+    if start:
+        load_encoder(model, start["state"])
+    model = model.to(device)
     parameters = list(model.parameters())
     optimiser = AdamW(parameters)
     directory = make_directory(output_dir)
@@ -99,6 +112,7 @@ if __name__ == "__main__":
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--hide", type=float, default=0.0, help="share of tokens replaced by the unknown token in each training batch")
+    parser.add_argument("--start-from", type=Path, help="checkpoint of a pretrained encoder; its tokeniser and model size replace --merges, --layers, --heads, --width and --block-size")
     parser.add_argument("--select", type=str, default="val", help="held-out set whose share of fully right sentences picks the saved checkpoint")
     args = parser.parse_args()
     train(**vars(args))

@@ -1,6 +1,6 @@
 import pytest
 
-from tokeniser import BytePairTokeniser, Tokeniser, merge, merged_word, pair_counts, train_merges, word_counts
+from tokeniser import BytePairTokeniser, Tokeniser, merge, merged_word, merges_from, pair_counts, train_merges, word_counts
 
 TEXT = "hello"
 
@@ -129,3 +129,20 @@ def test_an_unseen_character_becomes_the_unknown_token():
 def test_vocabulary_is_two_special_tokens_plus_characters_plus_merges():
     tokeniser = BytePairTokeniser(["ab ab"], 100)
     assert tokeniser.tokens == ["<pad>", "<unknown>", " ", "a", "b", "ab", " ab"]
+
+
+def test_a_tokeniser_rebuilt_from_its_parts_encodes_the_same():
+    tokeniser = BytePairTokeniser(SENTENCES, 12)
+    rebuilt = BytePairTokeniser.from_parts([list(pair) for pair in tokeniser.merges], tokeniser.tokens)
+    assert rebuilt.encode("pay the vet payday") == tokeniser.encode("pay the vet payday")
+    assert rebuilt.vocab_size == tokeniser.vocab_size
+
+
+def test_a_tokeniser_built_from_word_counts_matches_one_built_from_the_sentences():
+    built = BytePairTokeniser.from_word_counts(word_counts(SENTENCES), 12)
+    assert built.merges == BytePairTokeniser(SENTENCES, 12).merges
+    assert built.tokens == BytePairTokeniser(SENTENCES, 12).tokens
+
+
+def test_a_word_counted_many_times_decides_the_first_merge():
+    assert merges_from({(" ", "x", "y"): 5, (" ", "a", "b"): 1, (" ", "a", "c"): 1}, 1) == [("x", "y")]

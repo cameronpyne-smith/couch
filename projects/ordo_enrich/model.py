@@ -65,14 +65,20 @@ class Enricher(nn.Module):
         self.tag_head = Linear(config.n_embedding_dimension, len(TAGS))
         self.class_heads = nn.ModuleDict({name: Linear(config.n_embedding_dimension, size) for name, size in class_sizes.items()})
 
-    def forward(self, ids: torch.Tensor, keep: torch.Tensor) -> tuple[torch.Tensor, dict]:
+    def encode(self, ids: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
         B, T = ids.shape
         token_vectors = self.token_embedding(ids)
         position_vectors = self.position_embedding(torch.arange(T, device=ids.device))
         x = self.dropout(token_vectors + position_vectors)
         for block in self.blocks:
             x = block(x, keep)
-        x = self.final_norm(x)
+        return self.final_norm(x)
+
+    def token_logits(self, vectors: torch.Tensor) -> torch.Tensor:
+        return vectors @ self.token_embedding.weight.T
+
+    def forward(self, ids: torch.Tensor, keep: torch.Tensor) -> tuple[torch.Tensor, dict]:
+        x = self.encode(ids, keep)
         tag_logits = self.tag_head(x)
         mask = keep[:, :, None]
         sentence = (x * mask).sum(dim=1) / keep.sum(dim=1, keepdim=True)

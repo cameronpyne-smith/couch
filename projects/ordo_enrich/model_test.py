@@ -1,7 +1,7 @@
 import torch
 
 from model import ModelConfig
-from projects.ordo_enrich.model import EncoderBlock, masked_attention
+from projects.ordo_enrich.model import EncoderBlock, Enricher, masked_attention
 
 
 def vectors(length):
@@ -57,3 +57,34 @@ def test_a_block_gives_real_tokens_the_same_output_with_or_without_padding():
 def test_a_block_keeps_the_shape_of_its_input():
     block = EncoderBlock(ModelConfig(n_head=2, n_embedding_dimension=8)).eval()
     assert block(torch.randn(2, 5, 8), torch.ones(2, 5, dtype=torch.bool)).shape == (2, 5, 8)
+
+
+CLASS_SIZES = {"difficulty": 3, "minutes": 6}
+
+
+def enricher():
+    torch.manual_seed(0)
+    return Enricher(ModelConfig(vocab_size=20, block_size=8, n_layer=2, n_head=2, n_embedding_dimension=8), CLASS_SIZES).eval()
+
+
+def test_the_enricher_gives_a_tag_score_per_token_and_a_class_score_per_sentence():
+    tag_logits, class_logits = enricher()(torch.randint(0, 20, (2, 5)), torch.ones(2, 5, dtype=torch.bool))
+    assert tag_logits.shape == (2, 5, 4)
+    assert {name: logits.shape for name, logits in class_logits.items()} == {"difficulty": (2, 3), "minutes": (2, 6)}
+
+
+def test_padding_changes_neither_the_tags_of_real_tokens_nor_the_classes():
+    model = enricher()
+    real = torch.randint(2, 20, (2, 3))
+    tags, classes = model(real, torch.ones(2, 3, dtype=torch.bool))
+    padded = torch.cat([real, torch.zeros(2, 2, dtype=torch.long)], dim=1)
+    padded_tags, padded_classes = model(padded, torch.tensor([[True, True, True, False, False]] * 2))
+    assert torch.allclose(padded_tags[:, :3], tags, atol=1e-5)
+    for name in CLASS_SIZES:
+        assert torch.allclose(padded_classes[name], classes[name], atol=1e-5)
+
+
+def test_every_head_is_trained():
+    model = enricher()
+    names = {name.split(".")[0] for name, _ in model.named_parameters()}
+    assert {"tag_head", "class_heads", "blocks", "token_embedding", "position_embedding"} <= names

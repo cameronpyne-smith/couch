@@ -1,6 +1,7 @@
 import torch
 
-from projects.ordo_enrich.model import masked_attention
+from model import ModelConfig
+from projects.ordo_enrich.model import EncoderBlock, masked_attention
 
 
 def vectors(length):
@@ -42,3 +43,17 @@ def test_weights_over_the_real_tokens_sum_to_one():
     keep = torch.tensor([[True, True, False], [True, True, True]])
     out = masked_attention(vectors(3), vectors(3), torch.ones(2, 2, 3, 4), keep)
     assert torch.allclose(out, torch.ones(2, 2, 3, 4), atol=1e-6)
+
+
+def test_a_block_gives_real_tokens_the_same_output_with_or_without_padding():
+    torch.manual_seed(0)
+    block = EncoderBlock(ModelConfig(n_head=2, n_embedding_dimension=8)).eval()
+    real = torch.randn(2, 3, 8)
+    alone = block(real, torch.ones(2, 3, dtype=torch.bool))
+    padded = block(torch.cat([real, torch.randn(2, 2, 8)], dim=1), torch.tensor([[True, True, True, False, False]] * 2))
+    assert torch.allclose(padded[:, :3], alone, atol=1e-5)
+
+
+def test_a_block_keeps_the_shape_of_its_input():
+    block = EncoderBlock(ModelConfig(n_head=2, n_embedding_dimension=8)).eval()
+    assert block(torch.randn(2, 5, 8), torch.ones(2, 5, dtype=torch.bool)).shape == (2, 5, 8)

@@ -45,3 +45,15 @@ def test_each_example_has_one_row_of_tag_scores_per_token(tmp_path):
     assert all(len(row["tags"]) == len(row["ids"]) and len(row["tags"][0]) == 4 for row in rows)
     model, tokeniser, _ = load(checkpoint)
     assert rows[0] == scores(model, tokeniser, rows[0]["task"])
+
+
+def test_only_the_chosen_sentence_answers_are_exported(tmp_path):
+    checkpoint, examples = trained(tmp_path)
+    export(checkpoint, tmp_path / "out", examples, count=2, classes=["recur_kind"])
+    written = load_file(str(tmp_path / "out" / "model.safetensors"))
+    model, _, _ = load(checkpoint)
+    assert {name for name in written if name.startswith("class_heads.")} == {"class_heads.recur_kind.weight", "class_heads.recur_kind.bias"}
+    assert {name for name in model.state_dict() if not name.startswith("class_heads.")} <= set(written)
+    assert list(json.loads((tmp_path / "out" / "config.json").read_text())["classes"]) == ["recur_kind"]
+    rows = [json.loads(line) for line in (tmp_path / "out" / "parity.jsonl").read_text().splitlines()]
+    assert all(list(row["classes"]) == ["recur_kind"] for row in rows)

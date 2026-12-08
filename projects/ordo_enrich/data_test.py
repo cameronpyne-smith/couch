@@ -1,6 +1,10 @@
 import pytest
+import torch
 
-from projects.ordo_enrich.data import class_ids, encode_example, minutes_bucket, token_tags
+from model import ModelConfig
+from projects.ordo_enrich.data import CLASSES, batch, class_ids, encode_example, minutes_bucket, token_tags
+from projects.ordo_enrich.loss import WEIGHTS, total_loss
+from projects.ordo_enrich.model import Enricher
 from tokeniser import BytePairTokeniser
 
 SENTENCES = ["pay sam on friday", "pay tax by friday", "pay the vet friday", "call sam by friday"]
@@ -53,3 +57,37 @@ def test_an_example_holds_ids_tags_and_classes(tokeniser):
     example = encode_example(row, tokeniser)
     assert len(example["ids"]) == len(example["tags"])
     assert example["classes"] == {"difficulty": 0, "priority": 1, "minutes": 1, "recur_kind": 0}
+
+
+SHORT = {"ids": [5, 6, 7], "tags": [0, 1, 1], "classes": {"difficulty": 2, "recur_kind": 0}}
+LONG = {"ids": [8, 9, 5, 6, 7], "tags": [3, 3, 0, 0, 0], "classes": {"recur_kind": 1}}
+
+
+def test_a_batch_pads_every_row_to_its_longest_sentence():
+    made = batch([SHORT, LONG])
+    assert made["ids"].tolist() == [[5, 6, 7, 0, 0], [8, 9, 5, 6, 7]]
+
+
+def test_keep_marks_exactly_the_real_tokens():
+    assert batch([SHORT, LONG])["keep"].tolist() == [[True, True, True, False, False], [True] * 5]
+
+
+def test_tags_are_ignored_exactly_where_there_is_padding():
+    made = batch([SHORT, LONG])
+    assert made["tags"].tolist() == [[0, 1, 1, -1, -1], [3, 3, 0, 0, 0]]
+    assert ((made["tags"] == -1) == ~made["keep"]).all()
+
+
+def test_a_missing_class_label_is_ignored_and_a_present_one_is_kept():
+    classes = batch([SHORT, LONG])["classes"]
+    assert classes["difficulty"].tolist() == [2, -1]
+    assert classes["recur_kind"].tolist() == [0, 1]
+    assert classes["priority"].tolist() == [-1, -1]
+
+
+def test_a_batch_runs_through_the_model_and_the_loss():
+    made = batch([SHORT, LONG])
+    model = Enricher(ModelConfig(vocab_size=10, block_size=8, n_layer=1, n_head=2, n_embedding_dimension=8), {name: len(values) for name, values in CLASSES.items()})
+    total, parts = total_loss(*model(made["ids"], made["keep"]), made["tags"], made["classes"], WEIGHTS)
+    assert torch.isfinite(total)
+    assert parts["priority"].item() == 0.0

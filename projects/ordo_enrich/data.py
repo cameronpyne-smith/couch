@@ -1,4 +1,8 @@
+import torch
+
 from projects.ordo_enrich.compose import DUE, NOTHING, RECUR, START
+from projects.ordo_enrich.loss import IGNORE
+from tokeniser import BytePairTokeniser
 
 TAGS = [NOTHING, DUE, START, RECUR]
 CLASSES = {
@@ -31,3 +35,14 @@ def class_ids(row):
 def encode_example(row, tokeniser):
     ids, tag_ids = token_tags(row["words"], row["tags"], tokeniser)
     return {"ids": ids, "tags": tag_ids, "classes": class_ids(row)}
+
+
+def batch(examples):
+    longest = max(len(example["ids"]) for example in examples)
+    gaps = [longest - len(example["ids"]) for example in examples]
+    return {
+        "ids": torch.tensor([example["ids"] + [BytePairTokeniser.PAD] * gap for example, gap in zip(examples, gaps)]),
+        "keep": torch.tensor([[True] * len(example["ids"]) + [False] * gap for example, gap in zip(examples, gaps)]),
+        "tags": torch.tensor([example["tags"] + [IGNORE] * gap for example, gap in zip(examples, gaps)]),
+        "classes": {name: torch.tensor([example["classes"].get(name, IGNORE) for example in examples]) for name in CLASSES},
+    }

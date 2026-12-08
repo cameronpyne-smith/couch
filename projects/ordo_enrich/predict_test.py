@@ -1,4 +1,4 @@
-from projects.ordo_enrich.predict import voted_tags
+from projects.ordo_enrich.predict import same_dates, voted_tags
 
 
 def test_one_stray_token_is_outvoted_by_the_rest_of_its_word():
@@ -28,3 +28,31 @@ def test_a_single_token_word_takes_its_token():
 
 def test_each_word_votes_only_with_its_own_tokens():
     assert voted_tags(["due", "due", "O", "O", "O"], [2, 3]) == ["due", "O"]
+
+
+WORDS = ["Book", "flights", "for", "Friday"]
+
+
+def test_a_missed_linking_word_still_gives_the_same_date():
+    assert same_dates(WORDS, ["O", "O", "due", "due"], ["O", "O", "O", "due"])
+
+
+def test_an_extra_linking_word_still_gives_the_same_date():
+    assert same_dates(["Pay", "Sam", "on", "the", "3rd,"], ["O", "O", "O", "O", "due"], ["O", "O", "due", "due", "due"])
+
+
+def test_a_missed_date_word_is_a_different_date():
+    assert not same_dates(WORDS, ["O", "O", "due", "due"], ["O", "O", "due", "O"])
+
+
+def test_a_marked_task_word_is_a_different_date():
+    assert not same_dates(WORDS, ["O", "O", "due", "due"], ["O", "due", "due", "due"])
+
+
+def test_the_wrong_kind_of_tag_is_a_different_date():
+    assert not same_dates(WORDS, ["O", "O", "due", "due"], ["O", "O", "start", "start"])
+
+
+def test_words_that_change_the_meaning_are_not_linking_words():
+    assert not same_dates(["Mow", "every", "Friday"], ["O", "recur", "recur"], ["O", "O", "recur"])
+    assert not same_dates(["Book", "3", "weeks", "after", "the", "last"], ["O", "recur", "recur", "recur", "recur", "recur"], ["O", "recur", "recur", "O", "recur", "recur"])

@@ -6,6 +6,12 @@ from projects.ordo_enrich.compose import NOTHING
 from projects.ordo_enrich.data import TAGS, batch, encode_example
 from projects.ordo_enrich.loss import IGNORE, masked_cross_entropy
 
+LINKING = {"by", "on", "for", "at", "in", "before", "due", "from", "starting", "until", "the", "of"}
+
+
+def same_dates(words, tags, guessed):
+    return all(tag == guess for word, tag, guess in zip(words, tags, guessed) if word.lower().strip(".,:;!?-") not in LINKING)
+
 
 def winner(votes):
     ranked = Counter(votes).most_common()
@@ -45,11 +51,12 @@ def evaluate(model, tokeniser, rows, batch_size=256):
                 totals["words_right"] += sum(guess == tag for guess, tag in zip(voted, row["tags"]))
                 totals["words"] += len(voted)
                 totals["sentences_right"] += voted == row["tags"]
+                totals["dates_right"] += same_dates(row["words"], row["tags"], voted)
             for name, logits in class_logits.items():
                 counted = made["classes"][name] != IGNORE
                 totals[name + "_right"] += ((logits.argmax(dim=-1) == made["classes"][name]) & counted).sum().item()
                 totals[name] += counted.sum().item()
     model.train()
-    scores = {"tag_loss": totals["tag_loss"] / totals["tokens"], "sentences": totals["sentences_right"] / len(rows), "words": totals["words_right"] / totals["words"]}
+    scores = {"tag_loss": totals["tag_loss"] / totals["tokens"], "sentences": totals["sentences_right"] / len(rows), "dates": totals["dates_right"] / len(rows), "words": totals["words_right"] / totals["words"]}
     scores.update({name: totals[name + "_right"] / totals[name] for name in class_logits if totals[name]})
     return scores

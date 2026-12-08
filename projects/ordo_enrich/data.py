@@ -46,3 +46,8 @@ def batch(examples):
         "tags": torch.tensor([example["tags"] + [IGNORE] * gap for example, gap in zip(examples, gaps)]),
         "classes": {name: torch.tensor([example["classes"].get(name, IGNORE) for example in examples]) for name in CLASSES},
     }
+
+
+def hide_tokens(ids, keep, rate):
+    hidden = (torch.rand(ids.shape, device=ids.device) < rate) & keep
+    return ids.masked_fill(hidden, BytePairTokeniser.UNKNOWN)

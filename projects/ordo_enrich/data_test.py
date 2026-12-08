@@ -2,7 +2,7 @@ import pytest
 import torch
 
 from model import ModelConfig
-from projects.ordo_enrich.data import CLASSES, batch, class_ids, encode_example, minutes_bucket, token_tags
+from projects.ordo_enrich.data import CLASSES, batch, class_ids, encode_example, hide_tokens, minutes_bucket, token_tags
 from projects.ordo_enrich.loss import WEIGHTS, total_loss
 from projects.ordo_enrich.model import Enricher
 from tokeniser import BytePairTokeniser
@@ -91,3 +91,20 @@ def test_a_batch_runs_through_the_model_and_the_loss():
     total, parts = total_loss(*model(made["ids"], made["keep"]), made["tags"], made["classes"], WEIGHTS)
     assert torch.isfinite(total)
     assert parts["priority"].item() == 0.0
+
+
+def test_hiding_no_tokens_changes_nothing():
+    made = batch([SHORT, LONG])
+    assert hide_tokens(made["ids"], made["keep"], 0.0).equal(made["ids"])
+
+
+def test_hiding_every_token_leaves_padding_alone():
+    made = batch([SHORT, LONG])
+    assert hide_tokens(made["ids"], made["keep"], 1.0).tolist() == [[1, 1, 1, 0, 0], [1, 1, 1, 1, 1]]
+
+
+def test_hiding_some_tokens_hides_about_that_share():
+    torch.manual_seed(0)
+    ids = torch.full((50, 40), 7)
+    hidden = hide_tokens(ids, torch.ones(50, 40, dtype=torch.bool), 0.1) == 1
+    assert 0.07 < hidden.float().mean().item() < 0.13

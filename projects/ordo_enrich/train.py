@@ -11,7 +11,7 @@ import torch
 from model import ModelConfig
 from optimiser import AdamW, clip_gradients
 from projects.ordo_enrich.compose import read
-from projects.ordo_enrich.data import CLASSES, batch, encode_example
+from projects.ordo_enrich.data import CLASSES, batch, encode_example, hide_tokens
 from projects.ordo_enrich.loss import WEIGHTS, total_loss
 from projects.ordo_enrich.model import Enricher
 from projects.ordo_enrich.predict import evaluate, on_device
@@ -25,11 +25,12 @@ def save_checkpoint(state, config, tokeniser, step, directory):
     torch.save({"state": state, "config": dataclasses.asdict(config), "class_sizes": CLASS_SIZES, "merges": tokeniser.merges, "tokens": tokeniser.tokens, "step": step}, directory / "checkpoint.pt")
 
 
-def train(data_dir, output_dir, merges=2000, max_steps=3000, batch_size=64, learning_rate=1e-3, warm_up_steps=100, eval_interval=250, layers=4, heads=4, width=128, block_size=128, dropout=0.1, device="cpu", seed=0, held_out=("free-dev", "hard")):
+def train(data_dir, output_dir, merges=2000, max_steps=3000, batch_size=64, learning_rate=1e-3, warm_up_steps=100, eval_interval=250, layers=4, heads=4, width=128, block_size=128, dropout=0.1, device="cpu", seed=0, hide=0.0, select="val", held_out=("free-dev", "written-dev", "written-dev-2", "written-dev-3", "hard")):
     torch.manual_seed(seed)
     rng = random.Random(seed)
     rows = read(data_dir / "train.jsonl")
     val = read(data_dir / "val.jsonl")
+    chooser = val if select == "val" else read(data_dir / f"{select}.jsonl")
     tokeniser = BytePairTokeniser([" ".join(row["words"]) for row in rows], merges)
     examples = [encode_example(row, tokeniser) for row in rows]
     longest = max(len(example["ids"]) for example in examples)
@@ -43,23 +44,24 @@ def train(data_dir, output_dir, merges=2000, max_steps=3000, batch_size=64, lear
     print(f"{len(rows)} training sentences, {tokeniser.vocab_size} tokens, longest sentence {longest} tokens, {sum(p.numel() for p in parameters)} weights", flush=True)
 
     history = []
-    best = {"tag_loss": float("inf")}
+    best = {"sentences": -1.0}
     order = []
     started = time.time()
     for step in range(max_steps + 1):
         if step % eval_interval == 0 or step == max_steps:
             scores = evaluate(model, tokeniser, val)
-            history.append({"step": step, "seconds": time.time() - started, **scores})
-            print(f"step {step}: held-out tag loss {scores['tag_loss']:.4f} nats per token, sentences with every word right {scores['sentences']:.1%} ({time.time() - started:.0f} s)", flush=True)
-            if scores["tag_loss"] < best["tag_loss"]:
-                best = {"tag_loss": scores["tag_loss"], "step": step, "state": copy.deepcopy(model.state_dict())}
+            chosen = scores if select == "val" else evaluate(model, tokeniser, chooser)
+            history.append({"step": step, "seconds": time.time() - started, **scores, "chooser_sentences": chosen["sentences"]})
+            print(f"step {step}: held-out tag loss {scores['tag_loss']:.4f} nats per token, sentences with every word right {scores['sentences']:.1%}, on {select} {chosen['sentences']:.1%} ({time.time() - started:.0f} s)", flush=True)
+            if chosen["sentences"] > best["sentences"]:
+                best = {"sentences": chosen["sentences"], "step": step, "state": copy.deepcopy(model.state_dict())}
                 save_checkpoint(best["state"], config, tokeniser, step, directory)
         if step == max_steps:
             break
         if len(order) < batch_size:
             order = rng.sample(range(len(examples)), len(examples))
         made = on_device(batch([examples[order.pop()] for _ in range(batch_size)]), device)
-        loss, _ = total_loss(*model(made["ids"], made["keep"]), made["tags"], made["classes"], WEIGHTS)
+        loss, _ = total_loss(*model(hide_tokens(made["ids"], made["keep"], hide), made["keep"]), made["tags"], made["classes"], WEIGHTS)
         loss.backward()
         clip_gradients(parameters, 1.0)
         optimiser.learning_rate = get_learning_rate(step, warm_up_steps=warm_up_steps, max_steps=max_steps, max_learning_rate=learning_rate, min_learning_rate=learning_rate / 10)
@@ -74,7 +76,7 @@ def train(data_dir, output_dir, merges=2000, max_steps=3000, batch_size=64, lear
     (directory / "history.json").write_text(json.dumps({"steps": history, "final": final}, indent=1))
     for name, scores in final.items():
         if name != "best_step":
-            print(f"{name}: sentences with every word right {scores['sentences']:.1%}, words right {scores['words']:.1%}, tag loss {scores['tag_loss']:.4f} nats per token", flush=True)
+            print(f"{name}: sentences with every word right {scores['sentences']:.1%}, with the date words right {scores['dates']:.1%}, words right {scores['words']:.1%}, tag loss {scores['tag_loss']:.4f} nats per token", flush=True)
     print(f"run {directory}, best step {best['step']}, {time.time() - started:.0f} s")
     return model, tokeniser, directory
 
@@ -96,5 +98,7 @@ if __name__ == "__main__":
     parser.add_argument("--dropout", type=float, default=0.1)
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--hide", type=float, default=0.0, help="share of tokens replaced by the unknown token in each training batch")
+    parser.add_argument("--select", type=str, default="val", help="held-out set whose share of fully right sentences picks the saved checkpoint")
     args = parser.parse_args()
     train(**vars(args))

@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import clean_shares, has_bad_price, idle_share, log_returns, read_share, rejection, without_flagged, without_missing_closes
+from projects.market_generator.data import clean_shares, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, without_flagged, without_missing_closes
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -132,3 +132,32 @@ def test_a_kept_share_has_no_missing_close(tmp_path):
     write_market(tmp_path, "us_dead", {})
     kept, _ = clean_shares(tmp_path, flags([]), minimum_days=3)
     assert kept[("us", "GAP")]["close"].tolist() == [10.0, 11.0, 12.0]
+
+def test_a_share_gets_the_same_answer_every_time():
+    assert is_unseen_share("us", "ABC") == is_unseen_share("us", "ABC")
+
+def test_about_one_share_in_ten_is_unseen():
+    unseen = sum(is_unseen_share("us", f"NAME{i}") for i in range(1000))
+    assert 50 < unseen < 150
+
+def test_a_row_on_the_cutoff_goes_to_the_later_part():
+    before, after = split_by_date(share([10.0, 11.0, 12.0], [100, 100, 100]), pd.Timestamp("2024-01-03"))
+    assert before["close"].tolist() == [10.0]
+    assert after["close"].tolist() == [11.0, 12.0]
+    assert after.index.tolist() == [0, 1]
+
+def many_shares():
+    return {("us", f"NAME{i}"): share([10.0, 11.0, 12.0, 13.0], [100, 100, 100, 100]) for i in range(200)}
+
+def test_no_share_is_in_both_training_and_unseen_shares():
+    train, unseen_shares, _ = split_shares(many_shares(), pd.Timestamp("2024-01-04"))
+    assert len(train) > 0 and len(unseen_shares) > 0
+    assert not set(train) & set(unseen_shares)
+    assert len(train) + len(unseen_shares) == 200
+
+def test_the_cutoff_separates_the_unseen_period_from_the_rest():
+    cutoff = pd.Timestamp("2024-01-04")
+    train, unseen_shares, unseen_period = split_shares(many_shares(), cutoff)
+    assert all((frame["date"] < cutoff).all() for frame in [*train.values(), *unseen_shares.values()])
+    assert all((frame["date"] >= cutoff).all() and len(frame) == 2 for frame in unseen_period.values())
+    assert len(unseen_period) == 200

@@ -1,3 +1,4 @@
+import zlib
 from collections import Counter
 
 import numpy as np
@@ -58,3 +59,25 @@ def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5):
             else:
                 counts[reason] += 1
     return kept, counts
+
+
+def is_unseen_share(market, name):
+    return zlib.crc32(f"{market}/{name}".encode()) % 10 == 0
+
+
+def split_by_date(frame, cutoff):
+    before = frame[frame["date"] < cutoff].reset_index(drop=True)
+    after = frame[frame["date"] >= cutoff].reset_index(drop=True)
+    return before, after
+
+
+def split_shares(kept, cutoff):
+    train, unseen_shares, unseen_period = {}, {}, {}
+    for (market, name), frame in kept.items():
+        before, after = split_by_date(frame, cutoff)
+        unseen_period[(market, name)] = after
+        if is_unseen_share(market, name):
+            unseen_shares[(market, name)] = before
+        else:
+            train[(market, name)] = before
+    return train, unseen_shares, unseen_period

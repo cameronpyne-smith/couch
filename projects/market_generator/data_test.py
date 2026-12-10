@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import has_bad_price, idle_share, log_returns, read_share, rejection, without_flagged
+from projects.market_generator.data import clean_shares, has_bad_price, idle_share, log_returns, read_share, rejection, without_flagged
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -83,3 +83,41 @@ def test_a_flagged_date_the_share_does_not_have_changes_nothing():
 def test_rows_are_renumbered_after_a_removal():
     frame = share([10.0, 50.0, 10.0], [100, 100, 100])
     assert without_flagged(frame, pd.to_datetime(["2024-01-03"])).index.tolist() == [0, 1]
+
+def write_market(root, market, shares):
+    folder = root / f"market={market}"
+    folder.mkdir()
+    for name, frame in shares.items():
+        frame.to_parquet(folder / f"{name}.parquet")
+
+def flags(rows):
+    frame = pd.DataFrame(rows, columns=["market", "name", "date"])
+    frame["date"] = pd.to_datetime(frame["date"])
+    return frame
+
+def test_a_clean_share_is_kept_and_a_short_one_is_counted(tmp_path):
+    write_market(tmp_path, "us", {"GOOD": share([10.0, 11.0, 12.0], [100, 100, 100]), "SHORT": share([10.0, 11.0], [100, 100])})
+    write_market(tmp_path, "us_dead", {})
+    kept, counts = clean_shares(tmp_path, flags([]), minimum_days=3)
+    assert list(kept) == [("us", "GOOD")]
+    assert counts == {"kept": 1, "short": 1}
+
+def test_a_flagged_bar_is_removed_from_a_kept_share(tmp_path):
+    write_market(tmp_path, "us", {"SPIKE": share([10.0, 50.0, 10.0, 11.0], [100, 100, 100, 100])})
+    write_market(tmp_path, "us_dead", {})
+    kept, _ = clean_shares(tmp_path, flags([("us", "SPIKE", "2024-01-03")]), minimum_days=3)
+    assert kept[("us", "SPIKE")]["close"].tolist() == [10.0, 10.0, 11.0]
+
+def test_the_same_name_in_both_markets_is_two_shares(tmp_path):
+    write_market(tmp_path, "us", {"SAME": share([10.0, 11.0, 12.0], [100, 100, 100])})
+    write_market(tmp_path, "us_dead", {"SAME": share([20.0, 21.0, 22.0], [100, 100, 100])})
+    kept, counts = clean_shares(tmp_path, flags([]), minimum_days=3)
+    assert list(kept) == [("us", "SAME"), ("us_dead", "SAME")]
+    assert counts == {"kept": 2}
+
+def test_a_flag_applies_only_to_its_own_market(tmp_path):
+    write_market(tmp_path, "us", {"SAME": share([10.0, 11.0, 12.0], [100, 100, 100])})
+    write_market(tmp_path, "us_dead", {"SAME": share([20.0, 21.0, 22.0], [100, 100, 100])})
+    kept, _ = clean_shares(tmp_path, flags([("us_dead", "SAME", "2024-01-03")]), minimum_days=2)
+    assert kept[("us", "SAME")]["close"].tolist() == [10.0, 11.0, 12.0]
+    assert kept[("us_dead", "SAME")]["close"].tolist() == [20.0, 22.0]

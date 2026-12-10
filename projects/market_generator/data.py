@@ -30,3 +30,8 @@ def rejection(frame, minimum_days=1260, maximum_idle=0.5):
     if idle_share(frame) > maximum_idle:
         return "idle"
     return None
+
+
+def without_flagged(frame, flagged_dates):
+    flagged = frame["date"].isin(flagged_dates)
+    return frame[~flagged].reset_index(drop=True)

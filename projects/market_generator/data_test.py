@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import has_bad_price, idle_share, log_returns, read_share, rejection
+from projects.market_generator.data import has_bad_price, idle_share, log_returns, read_share, rejection, without_flagged
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -65,3 +65,21 @@ def test_a_share_idle_on_exactly_half_its_days_is_kept():
 
 def test_a_clean_share_is_kept():
     assert rejection(share([10.0, 11.0, 12.0, 13.0], [100, 100, 100, 100]), minimum_days=4) is None
+
+def test_a_flagged_date_is_removed_and_its_neighbours_stay():
+    frame = share([10.0, 50.0, 10.0], [100, 100, 100])
+    result = without_flagged(frame, pd.to_datetime(["2024-01-03"]))
+    assert result["close"].tolist() == [10.0, 10.0]
+    assert result["date"].tolist() == pd.to_datetime(["2024-01-02", "2024-01-04"]).tolist()
+
+def test_no_flagged_dates_changes_nothing():
+    frame = share([10.0, 11.0, 12.0], [100, 100, 100])
+    assert without_flagged(frame, []).equals(frame)
+
+def test_a_flagged_date_the_share_does_not_have_changes_nothing():
+    frame = share([10.0, 11.0, 12.0], [100, 100, 100])
+    assert without_flagged(frame, pd.to_datetime(["2030-01-01"])).equals(frame)
+
+def test_rows_are_renumbered_after_a_removal():
+    frame = share([10.0, 50.0, 10.0], [100, 100, 100])
+    assert without_flagged(frame, pd.to_datetime(["2024-01-03"])).index.tolist() == [0, 1]

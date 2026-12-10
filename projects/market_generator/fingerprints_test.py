@@ -8,6 +8,8 @@ from projects.market_generator.fingerprints import (
     correlation,
     direction_memory,
     leverage_effect,
+    measure,
+    measure_shares,
     tail_share,
     unchanged_share,
     volatility_clustering,
@@ -124,3 +126,27 @@ def test_unchanged_share_counts_days_with_no_move():
 
 def test_noise_has_no_unchanged_days():
     assert unchanged_share(noise()) == 0.0
+
+
+def test_measure_gives_every_fingerprint_for_one_share():
+    assert measure(calm_days_with(1.0)) == {
+        "tail_share": 1 / 1000,
+        "volatility_clustering": volatility_clustering(calm_days_with(1.0)),
+        "direction_memory": direction_memory(calm_days_with(1.0)),
+        "leverage_effect": leverage_effect(calm_days_with(1.0)),
+        "unchanged_share": 0.0,
+    }
+
+
+def test_measure_shares_gives_one_row_per_share():
+    table = measure_shares({"calm": calm_days_with(1.0), "noise": noise()})
+    assert list(table.index) == ["calm", "noise"]
+    assert table.loc["calm", "tail_share"] == 1 / 1000
+    assert table.loc["noise", "unchanged_share"] == 0.0
+
+
+def test_median_across_shares_leaves_out_undefined_values():
+    table = measure_shares(
+        {"flat": np.zeros(100), "alternating": np.tile([0.01, -0.01], 500)}
+    )
+    assert table["direction_memory"].median() == pytest.approx(-1.0)

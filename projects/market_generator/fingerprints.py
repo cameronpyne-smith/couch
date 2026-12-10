@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 
 
 def tail_share(returns, threshold=4.0):
@@ -30,3 +31,21 @@ def leverage_effect(returns, lag=1):
 
 def unchanged_share(returns):
     return (returns == 0).mean()
+
+
+FINGERPRINTS = {
+    "tail_share": tail_share,
+    "volatility_clustering": volatility_clustering,
+    "direction_memory": direction_memory,
+    "leverage_effect": leverage_effect,
+    "unchanged_share": unchanged_share,
+}
+
+
+def measure(returns):
+    return {name: fingerprint(returns) for name, fingerprint in FINGERPRINTS.items()}
+
+
+def measure_shares(returns_by_share):
+    rows = {share: measure(returns) for share, returns in returns_by_share.items()}
+    return pd.DataFrame.from_dict(rows, orient="index", columns=list(FINGERPRINTS))

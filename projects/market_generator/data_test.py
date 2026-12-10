@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import log_returns, read_share
+from projects.market_generator.data import has_bad_price, idle_share, log_returns, read_share, rejection
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -39,3 +39,29 @@ def test_read_share_rows_are_in_date_order(tmp_path):
     assert result["close"].tolist() == [10.0, 20.0, 30.0]
     assert result["volume"].tolist() == [100, 200, 300]
     assert result.index.tolist() == [0, 1, 2]
+
+def share(closes, volumes):
+    dates = pd.date_range("2024-01-02", periods=len(closes), freq="B")
+    return pd.DataFrame({"date": dates, "close": closes, "volume": volumes})
+
+def test_a_negative_close_is_a_bad_price():
+    assert has_bad_price(share([10.0, -1.0, 10.0], [100, 100, 100]))
+    assert not has_bad_price(share([10.0, 11.0, 10.0], [100, 100, 100]))
+
+def test_idle_share_is_the_fraction_of_days_with_no_volume():
+    assert idle_share(share([10.0, 10.0, 11.0, 12.0], [100, 0, 100, 100])) == 0.25
+
+def test_a_share_with_a_bad_price_is_rejected():
+    assert rejection(share([10.0, 0.0, 10.0], [100, 100, 100]), minimum_days=3) == "bad_price"
+
+def test_a_share_with_too_little_history_is_rejected():
+    assert rejection(share([10.0, 11.0, 12.0], [100, 100, 100]), minimum_days=4) == "short"
+
+def test_a_share_idle_on_more_than_half_its_days_is_rejected():
+    assert rejection(share([10.0, 10.0, 10.0, 11.0], [0, 0, 0, 100]), minimum_days=4) == "idle"
+
+def test_a_share_idle_on_exactly_half_its_days_is_kept():
+    assert rejection(share([10.0, 10.0, 11.0, 12.0], [0, 0, 100, 100]), minimum_days=4) is None
+
+def test_a_clean_share_is_kept():
+    assert rejection(share([10.0, 11.0, 12.0, 13.0], [100, 100, 100, 100]), minimum_days=4) is None

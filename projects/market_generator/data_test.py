@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import clean_shares, has_bad_price, idle_share, log_returns, read_share, rejection, without_flagged
+from projects.market_generator.data import clean_shares, has_bad_price, idle_share, log_returns, read_share, rejection, without_flagged, without_missing_closes
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -121,3 +121,14 @@ def test_a_flag_applies_only_to_its_own_market(tmp_path):
     kept, _ = clean_shares(tmp_path, flags([("us_dead", "SAME", "2024-01-03")]), minimum_days=2)
     assert kept[("us", "SAME")]["close"].tolist() == [10.0, 11.0, 12.0]
     assert kept[("us_dead", "SAME")]["close"].tolist() == [20.0, 22.0]
+
+def test_a_day_with_no_close_is_removed_and_rows_are_renumbered():
+    result = without_missing_closes(share([10.0, None, 11.0], [100, 100, 100]))
+    assert result["close"].tolist() == [10.0, 11.0]
+    assert result.index.tolist() == [0, 1]
+
+def test_a_kept_share_has_no_missing_close(tmp_path):
+    write_market(tmp_path, "us", {"GAP": share([10.0, None, 11.0, 12.0], [100, 100, 100, 100])})
+    write_market(tmp_path, "us_dead", {})
+    kept, _ = clean_shares(tmp_path, flags([]), minimum_days=3)
+    assert kept[("us", "GAP")]["close"].tolist() == [10.0, 11.0, 12.0]

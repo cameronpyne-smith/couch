@@ -39,6 +39,10 @@ def without_flagged(frame, flagged_dates):
     return frame[~flagged].reset_index(drop=True)
 
 
+def without_missing_closes(frame):
+    return frame[frame["close"].notna()].reset_index(drop=True)
+
+
 def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5):
     kept = {}
     counts = Counter()
@@ -46,7 +50,7 @@ def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5):
         for path in sorted((prices_root / f"market={market}").glob("*.parquet")):
             name = path.stem
             dates = flagged[(flagged["market"] == market) & (flagged["name"] == name)]["date"]
-            frame = without_flagged(read_share(path), dates)
+            frame = without_flagged(without_missing_closes(read_share(path)), dates)
             reason = rejection(frame, minimum_days, maximum_idle)
             if reason is None:
                 kept[(market, name)] = frame

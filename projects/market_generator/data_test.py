@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import clean_shares, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, without_flagged, without_missing_closes
+from projects.market_generator.data import before_first_close_under, clean_shares, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, without_flagged, without_missing_closes
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -161,3 +161,18 @@ def test_the_cutoff_separates_the_unseen_period_from_the_rest():
     assert all((frame["date"] < cutoff).all() for frame in [*train.values(), *unseen_shares.values()])
     assert all((frame["date"] >= cutoff).all() and len(frame) == 2 for frame in unseen_period.values())
     assert len(unseen_period) == 200
+
+def test_history_ends_before_the_first_close_under_the_minimum_price():
+    frame = share([1.0, 0.5, 0.04, 0.5, 0.03], [100, 100, 100, 100, 100])
+    assert before_first_close_under(frame, 0.05)["close"].tolist() == [1.0, 0.5]
+
+def test_a_share_that_stays_above_the_minimum_price_is_unchanged():
+    frame = share([1.0, 0.5, 0.05], [100, 100, 100])
+    assert before_first_close_under(frame, 0.05).equals(frame)
+
+def test_a_share_cut_short_by_the_minimum_price_is_counted_as_short(tmp_path):
+    write_market(tmp_path, "us", {"FADED": share([1.0, 0.5, 0.04, 0.03], [100, 100, 100, 100])})
+    write_market(tmp_path, "us_dead", {})
+    kept, counts = clean_shares(tmp_path, flags([]), minimum_days=3)
+    assert kept == {}
+    assert counts == {"short": 1}

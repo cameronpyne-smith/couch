@@ -44,7 +44,14 @@ def without_missing_closes(frame):
     return frame[frame["close"].notna()].reset_index(drop=True)
 
 
-def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5):
+def before_first_close_under(frame, minimum_price):
+    below = frame["close"] < minimum_price
+    if not below.any():
+        return frame
+    return frame.iloc[: below.argmax()]
+
+
+def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5, minimum_price=0.05):
     kept = {}
     counts = Counter()
     for market in ("us", "us_dead"):
@@ -52,6 +59,7 @@ def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5):
             name = path.stem
             dates = flagged[(flagged["market"] == market) & (flagged["name"] == name)]["date"]
             frame = without_flagged(without_missing_closes(read_share(path)), dates)
+            frame = before_first_close_under(frame, minimum_price)
             reason = rejection(frame, minimum_days, maximum_idle)
             if reason is None:
                 kept[(market, name)] = frame

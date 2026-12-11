@@ -6,7 +6,7 @@ from projects.market_generator.fingerprints import (
     tail_share,
     volatility_clustering,
 )
-from projects.market_generator.garch import simulate_garch
+from projects.market_generator.garch import fit_garch, simulate_garch
 
 
 def simulate(alpha, beta, seed=0, omega=0.0001, days=100_000):
@@ -54,3 +54,27 @@ def test_gives_one_return_per_day():
 def test_alpha_plus_beta_of_one_or_more_is_refused(alpha, beta):
     with pytest.raises(AssertionError):
         simulate(alpha=alpha, beta=beta)
+
+
+def test_fit_recovers_the_settings_a_series_was_made_with():
+    omega, alpha, beta = fit_garch(simulate(alpha=0.1, beta=0.85, days=20_000))
+    assert alpha == pytest.approx(0.1, abs=0.02)
+    assert beta == pytest.approx(0.85, abs=0.03)
+    assert omega == pytest.approx(0.0001, rel=0.2)
+
+
+def test_fit_finds_no_alpha_in_plain_noise():
+    omega, alpha, beta = fit_garch(simulate(alpha=0.0, beta=0.0, days=20_000))
+    assert alpha < 0.02
+
+
+def test_fit_keeps_the_size_of_plain_noise():
+    omega, alpha, beta = fit_garch(simulate(alpha=0.0, beta=0.0, days=20_000))
+    assert omega / (1 - alpha - beta) == pytest.approx(0.0001, rel=0.1)
+
+
+def test_fit_leaves_the_returns_it_was_given_unchanged():
+    returns = simulate(alpha=0.1, beta=0.85, days=5_000)
+    before = returns.copy()
+    fit_garch(returns)
+    assert np.array_equal(returns, before)

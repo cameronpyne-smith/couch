@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "accelerate>=1.15.0",
+    "arch>=9.0.0",
     "bitsandbytes>=0.50.2",
     "matplotlib>=3.11.2",
     "numpy>=2.5.3",

@@ -1,6 +1,6 @@
 import torch
 
-from projects.market_generator.flow import blend, velocity
+from projects.market_generator.flow import VelocityNetwork, blend, velocity
 
 
 def examples():
@@ -51,3 +51,41 @@ def test_stepping_back_along_the_velocity_recovers_the_window():
     blended = blend(windows, noise, time)
     recovered = blended - time * velocity(windows, noise)
     assert torch.allclose(recovered, windows, atol=1e-6)
+
+
+def network():
+    torch.manual_seed(0)
+    return VelocityNetwork(length=64, hidden=32)
+
+
+def test_network_output_has_the_shape_of_the_windows():
+    windows, noise, time = examples()
+    assert network()(windows, time).shape == (8, 64)
+
+
+def test_network_answer_depends_on_the_time():
+    windows, noise, time = examples()
+    model = network()
+    early = model(windows, torch.full((8, 1), 0.1))
+    late = model(windows, torch.full((8, 1), 0.9))
+    assert not torch.allclose(early, late)
+
+
+def test_network_handles_each_row_on_its_own():
+    windows, noise, time = examples()
+    model = network()
+    assert torch.allclose(model(windows, time)[0], model(windows[:1], time[:1])[0], atol=1e-6)
+
+
+def test_network_works_for_other_window_lengths():
+    model = VelocityNetwork(length=16, hidden=32)
+    assert model(torch.randn(3, 16), torch.rand(3, 1)).shape == (3, 16)
+
+
+def test_every_parameter_of_the_network_gets_a_gradient():
+    windows, noise, time = examples()
+    model = network()
+    loss = ((model(blend(windows, noise, time), time) - velocity(windows, noise)) ** 2).mean()
+    loss.backward()
+    assert all(parameter.grad is not None for parameter in model.parameters())
+    assert any(parameter.grad.abs().sum() > 0 for parameter in model.parameters())

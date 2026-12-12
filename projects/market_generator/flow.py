@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from projects.market_generator.windows import take_windows
+from projects.market_generator.windows import add_flags, take_windows
 
 def blend(windows, noise, time):
     return (1 - time) * windows + time * noise
@@ -43,6 +43,13 @@ def batches_from_series(series, starts, length, batch_size=256):
     def draw():
         rows = torch.randint(len(starts), (batch_size,), device=starts.device)
         return take_windows(series, starts[rows], length)
+
+    return draw
+
+
+def batches_with_flags(draw_batch):
+    def draw():
+        return add_flags(draw_batch())
 
     return draw
 

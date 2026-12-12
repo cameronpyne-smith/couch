@@ -1,9 +1,11 @@
 import torch
 
+from projects.market_generator.windows import apply_flags
 from projects.market_generator.flow import (
     VelocityNetwork,
     batches_from_series,
     batches_from_windows,
+    batches_with_flags,
     blend,
     sample,
     train,
@@ -200,3 +202,27 @@ def test_training_from_a_series_lowers_the_loss():
     starts = torch.arange(0, 800 - 16 + 1, 16)
     losses = train(small_network(), batches_from_series(series, starts, length=16), steps=1500)
     assert sum(losses[-50:]) / 50 < 0.5
+
+
+def test_batches_with_flags_doubles_the_width_of_each_batch():
+    draw = batches_with_flags(batches_from_windows(bell_curve_windows(), batch_size=32))
+    assert draw().shape == (32, 32)
+
+
+def test_batches_with_flags_flags_the_unchanged_days():
+    windows = torch.tensor([[0.5, 0.0, -0.2, 0.0]]).repeat(10, 1)
+    batch = batches_with_flags(batches_from_windows(windows, batch_size=4))()
+    assert batch[:, 4:].tolist() == [[-1.0, 1.0, -1.0, 1.0]] * 4
+
+
+def test_a_network_trained_with_flags_samples_exact_zeros_on_the_unchanged_days():
+    pattern = torch.tensor([1.0, 0.0, 0.0, -1.0, 0.5, 0.0, -0.5, 1.5])
+    torch.manual_seed(0)
+    model = VelocityNetwork(length=16, hidden=64)
+    draw = batches_with_flags(batches_from_windows(pattern.repeat(500, 1)))
+    train(model, draw, steps=1500)
+    samples = apply_flags(sample(model, 20, 16))
+    assert samples.shape == (20, 8)
+    assert (samples[:, [1, 2, 5]] == 0).all()
+    assert (samples[:, [0, 3, 4, 6, 7]] != 0).all()
+    assert (samples - pattern).abs().mean() < 0.15

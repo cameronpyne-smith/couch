@@ -1,9 +1,10 @@
+import json
 import math
 
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import before_first_close_under, clean_shares, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, to_returns, with_corrections, without_flagged, without_missing_closes
+from projects.market_generator.data import before_first_close_under, clean_shares, combine, write_snapshot, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, to_returns, with_corrections, without_flagged, without_missing_closes
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -222,3 +223,44 @@ def test_split_by_date_keeps_the_return_of_the_first_day_after_the_cutoff():
     before, after = split_by_date(returns, returns["date"][1])
     assert len(before) == 1
     assert np.allclose(after["log_return"], [-math.log(2), 0])
+
+
+def two_shares_of_returns():
+    return {
+        ("us", "AAA"): to_returns(share([10, 20, 10], [1, 1, 1])),
+        ("us_dead", "BBB"): to_returns(share([5, 5, 5, 10], [1, 1, 1, 1])),
+    }
+
+def test_combine_stacks_every_share_into_one_table():
+    table = combine(two_shares_of_returns())
+    assert len(table) == 5
+    assert list(table["market"]) == ["us", "us", "us_dead", "us_dead", "us_dead"]
+    assert list(table["name"]) == ["AAA", "AAA", "BBB", "BBB", "BBB"]
+    assert np.allclose(table["log_return"], [math.log(2), -math.log(2), 0, 0, math.log(2)])
+
+def test_combine_orders_the_columns():
+    assert list(combine(two_shares_of_returns()).columns) == ["market", "name", "date", "log_return"]
+
+def test_combine_of_no_shares_is_an_empty_table_with_the_same_columns():
+    table = combine({})
+    assert len(table) == 0
+    assert list(table.columns) == ["market", "name", "date", "log_return"]
+
+def test_combine_copes_with_a_share_that_has_no_days():
+    shares = two_shares_of_returns()
+    shares[("us", "CCC")] = shares[("us", "AAA")].iloc[:0]
+    assert len(combine(shares)) == 5
+
+def test_write_snapshot_files_read_back_as_written(tmp_path):
+    shares = two_shares_of_returns()
+    first = {("us", "AAA"): shares[("us", "AAA")]}
+    second = {("us_dead", "BBB"): shares[("us_dead", "BBB")]}
+    write_snapshot(tmp_path / "snapshot", first, second, shares, {})
+    assert pd.read_parquet(tmp_path / "snapshot/train.parquet").equals(combine(first))
+    assert pd.read_parquet(tmp_path / "snapshot/unseen_shares.parquet").equals(combine(second))
+    assert pd.read_parquet(tmp_path / "snapshot/unseen_period.parquet").equals(combine(shares))
+
+def test_write_snapshot_manifest_reads_back_as_written(tmp_path):
+    details = {"minimum_days": 1260, "counts": {"kept": 2}}
+    write_snapshot(tmp_path, two_shares_of_returns(), {}, {}, details)
+    assert json.loads((tmp_path / "manifest.json").read_text()) == details

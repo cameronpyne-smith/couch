@@ -1,3 +1,4 @@
+import json
 import zlib
 from collections import Counter
 
@@ -103,3 +104,24 @@ def split_shares(kept, cutoff):
         else:
             train[(market, name)] = before
     return train, unseen_shares, unseen_period
+
+
+SNAPSHOT_COLUMNS = ["market", "name", "date", "log_return"]
+
+
+def combine(shares):
+    tables = [
+        table.assign(market=market, name=name)
+        for (market, name), table in shares.items()
+    ]
+    if not tables:
+        return pd.DataFrame(columns=SNAPSHOT_COLUMNS)
+    return pd.concat(tables, ignore_index=True)[SNAPSHOT_COLUMNS]
+
+
+def write_snapshot(folder, train, unseen_shares, unseen_period, details):
+    folder.mkdir(parents=True, exist_ok=True)
+    combine(train).to_parquet(folder / "train.parquet", index=False)
+    combine(unseen_shares).to_parquet(folder / "unseen_shares.parquet", index=False)
+    combine(unseen_period).to_parquet(folder / "unseen_period.parquet", index=False)
+    (folder / "manifest.json").write_text(json.dumps(details, indent=2))

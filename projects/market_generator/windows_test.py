@@ -2,7 +2,14 @@ import numpy as np
 import pytest
 import torch
 
-from projects.market_generator.windows import scale, stack_shares, take_windows, windows
+from projects.market_generator.windows import (
+    add_flags,
+    apply_flags,
+    scale,
+    stack_shares,
+    take_windows,
+    windows,
+)
 
 
 def test_ten_returns_cut_to_length_four_give_seven_windows():
@@ -109,3 +116,34 @@ def test_taking_every_start_matches_cutting_each_share_alone():
     taken = take_windows(torch.tensor(series), torch.tensor(starts), 4).numpy()
     alone = np.concatenate([windows(scale(returns)[0], 4) for returns in shares.values()])
     assert np.allclose(taken, alone)
+
+
+def test_add_flags_marks_unchanged_days_with_one_and_the_rest_with_minus_one():
+    flagged = add_flags(torch.tensor([[0.5, 0.0, -0.2], [0.0, 0.0, 1.0]]))
+    assert flagged.shape == (2, 6)
+    assert flagged[:, 3:].tolist() == [[-1.0, 1.0, -1.0], [1.0, 1.0, -1.0]]
+
+
+def test_add_flags_keeps_the_returns_in_front():
+    windows_ = torch.tensor([[0.5, 0.0, -0.2]])
+    assert torch.equal(add_flags(windows_)[:, :3], windows_)
+
+
+def test_add_flags_keeps_the_number_type_of_the_windows():
+    assert add_flags(torch.zeros(2, 3, dtype=torch.float32)).dtype == torch.float32
+
+
+def test_apply_flags_sets_flagged_days_to_exactly_zero():
+    flagged = torch.tensor([[0.5, 0.03, -0.2, -1.0, 0.8, -0.9]])
+    assert apply_flags(flagged)[0, 1].item() == 0.0
+    assert torch.allclose(apply_flags(flagged), torch.tensor([[0.5, 0.0, -0.2]]))
+
+
+def test_apply_flags_leaves_unflagged_days_alone_even_when_tiny():
+    flagged = torch.tensor([[0.001, -1.0]])
+    assert apply_flags(flagged).tolist() == [[pytest.approx(0.001)]]
+
+
+def test_adding_then_applying_flags_gives_back_the_windows():
+    windows_ = torch.tensor([[0.5, 0.0, -0.2], [0.0, 0.0, 1.0]])
+    assert torch.equal(apply_flags(add_flags(windows_)), windows_)

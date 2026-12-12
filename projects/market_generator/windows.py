@@ -32,3 +32,14 @@ def stack_shares(returns_by_share, length):
 def take_windows(series, starts, length):
     offsets = torch.arange(length, device=series.device)
     return series[starts[:, None] + offsets]
+
+
+def add_flags(windows):
+    flags = torch.where(windows == 0, 1.0, -1.0).to(windows.dtype)
+    return torch.cat([windows, flags], dim=1)
+
+
+def apply_flags(flagged):
+    length = flagged.shape[1] // 2
+    returns, flags = flagged[:, :length], flagged[:, length:]
+    return torch.where(flags > 0, 0.0, returns).to(flagged.dtype)

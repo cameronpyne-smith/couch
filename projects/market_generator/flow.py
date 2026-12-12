@@ -1,6 +1,8 @@
 import torch
 from torch import nn
 
+from projects.market_generator.windows import take_windows
+
 def blend(windows, noise, time):
     return (1 - time) * windows + time * noise
 
@@ -29,13 +31,27 @@ def training_loss(network, windows):
     predicted = network(blended, time)
     return nn.functional.mse_loss(predicted, velocity(windows, noise))
 
-def train(network, windows, steps, batch_size=256, learning_rate=1e-3):
+def batches_from_windows(windows, batch_size=256):
+    def draw():
+        rows = torch.randint(len(windows), (batch_size,), device=windows.device)
+        return windows[rows]
+
+    return draw
+
+
+def batches_from_series(series, starts, length, batch_size=256):
+    def draw():
+        rows = torch.randint(len(starts), (batch_size,), device=starts.device)
+        return take_windows(series, starts[rows], length)
+
+    return draw
+
+
+def train(network, draw_batch, steps, learning_rate=1e-3):
     optimiser = torch.optim.AdamW(network.parameters(), lr=learning_rate)
     losses = []
     for _ in range(steps):
-        rows = torch.randint(len(windows), (batch_size,), device=windows.device)
-        batch = windows[rows]
-        loss = training_loss(network, batch)
+        loss = training_loss(network, draw_batch())
         optimiser.zero_grad()
         loss.backward()
         optimiser.step()

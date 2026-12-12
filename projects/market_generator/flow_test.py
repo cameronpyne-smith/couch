@@ -1,6 +1,15 @@
 import torch
 
-from projects.market_generator.flow import VelocityNetwork, blend, sample, train, training_loss, velocity
+from projects.market_generator.flow import (
+    VelocityNetwork,
+    batches_from_series,
+    batches_from_windows,
+    blend,
+    sample,
+    train,
+    training_loss,
+    velocity,
+)
 
 
 def examples():
@@ -110,11 +119,11 @@ def test_untrained_network_scores_near_two():
 
 
 def test_train_gives_one_loss_per_step():
-    assert len(train(small_network(), bell_curve_windows(), steps=7)) == 7
+    assert len(train(small_network(), batches_from_windows(bell_curve_windows()), steps=7)) == 7
 
 
 def test_training_on_bell_curve_windows_reaches_the_best_possible_loss():
-    losses = train(small_network(), bell_curve_windows(), steps=1500)
+    losses = train(small_network(), batches_from_windows(bell_curve_windows()), steps=1500)
     assert sum(losses[:20]) / 20 > 1.9
     assert 1.5 < sum(losses[-100:]) / 100 < 1.7
 
@@ -122,13 +131,13 @@ def test_training_on_bell_curve_windows_reaches_the_best_possible_loss():
 def test_training_changes_the_weights():
     model = small_network()
     before = [parameter.clone() for parameter in model.parameters()]
-    train(model, bell_curve_windows(), steps=5)
+    train(model, batches_from_windows(bell_curve_windows()), steps=5)
     assert any(not torch.equal(old, new) for old, new in zip(before, model.parameters()))
 
 
 def test_a_fully_predictable_window_trains_well_below_one():
     pattern = torch.linspace(-1.5, 1.5, 16).repeat(500, 1)
-    losses = train(small_network(), pattern, steps=1500)
+    losses = train(small_network(), batches_from_windows(pattern), steps=1500)
     assert sum(losses[-50:]) / 50 < 0.5
 
 
@@ -160,6 +169,34 @@ def test_samples_carry_no_gradients():
 def test_a_network_trained_on_one_pattern_samples_that_pattern():
     pattern = torch.linspace(-1.5, 1.5, 16)
     model = small_network()
-    train(model, pattern.repeat(500, 1), steps=1500)
+    train(model, batches_from_windows(pattern.repeat(500, 1)), steps=1500)
     samples = sample(model, 20, 16)
     assert (samples - pattern).abs().mean() < 0.15
+
+
+def test_batches_from_windows_draws_rows_of_the_windows():
+    windows = bell_curve_windows()
+    batch = batches_from_windows(windows, batch_size=32)()
+    assert batch.shape == (32, 16)
+    assert all((windows == row).all(dim=1).any() for row in batch)
+
+
+def test_batches_from_windows_draws_a_different_batch_each_time():
+    draw = batches_from_windows(bell_curve_windows(), batch_size=32)
+    assert not torch.equal(draw(), draw())
+
+
+def test_batches_from_series_draws_windows_that_start_at_a_valid_start():
+    series = torch.arange(100.0)
+    starts = torch.tensor([0, 10, 50])
+    batch = batches_from_series(series, starts, length=4, batch_size=64)()
+    assert batch.shape == (64, 4)
+    assert set(batch[:, 0].tolist()) <= {0.0, 10.0, 50.0}
+    assert torch.equal(batch[:, 3], batch[:, 0] + 3)
+
+
+def test_training_from_a_series_lowers_the_loss():
+    series = torch.linspace(-1.5, 1.5, 16).repeat(50)
+    starts = torch.arange(0, 800 - 16 + 1, 16)
+    losses = train(small_network(), batches_from_series(series, starts, length=16), steps=1500)
+    assert sum(losses[-50:]) / 50 < 0.5

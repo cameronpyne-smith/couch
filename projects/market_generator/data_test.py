@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from projects.market_generator.data import before_first_close_under, clean_shares, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, without_flagged, without_missing_closes
+from projects.market_generator.data import before_first_close_under, clean_shares, has_bad_price, idle_share, is_unseen_share, log_returns, read_share, rejection, split_by_date, split_shares, to_returns, with_corrections, without_flagged, without_missing_closes
 
 def test_log_returns_doubling_then_halving():
     assert np.allclose(log_returns(np.array([10, 20, 10])), [math.log(2), -math.log(2)])
@@ -176,3 +176,49 @@ def test_a_share_cut_short_by_the_minimum_price_is_counted_as_short(tmp_path):
     kept, counts = clean_shares(tmp_path, flags([]), minimum_days=3)
     assert kept == {}
     assert counts == {"short": 1}
+
+
+def test_to_returns_gives_one_return_per_day_after_the_first():
+    returns = to_returns(share([10, 20, 10], [1, 1, 1]))
+    assert list(returns.columns) == ["date", "log_return"]
+    assert np.allclose(returns["log_return"], [math.log(2), -math.log(2)])
+
+def test_to_returns_dates_each_return_by_its_later_day():
+    frame = share([10, 20, 10], [1, 1, 1])
+    assert list(to_returns(frame)["date"]) == list(frame["date"][1:])
+
+def test_to_returns_ignores_the_row_labels_of_the_frame():
+    frame = share([10, 20, 10], [1, 1, 1])
+    frame.index = [7, 8, 9]
+    assert np.allclose(to_returns(frame)["log_return"], [math.log(2), -math.log(2)])
+
+def test_with_corrections_replaces_only_the_named_date():
+    returns = to_returns(share([10, 20, 10, 10], [1, 1, 1, 1]))
+    corrections = pd.Series([0.5], index=[returns["date"][1]])
+    assert np.allclose(with_corrections(returns, corrections)["log_return"], [math.log(2), 0.5, 0])
+
+def test_with_corrections_keeps_the_dates():
+    returns = to_returns(share([10, 20, 10], [1, 1, 1]))
+    corrections = pd.Series([0.5], index=[returns["date"][1]])
+    assert list(with_corrections(returns, corrections)["date"]) == list(returns["date"])
+
+def test_with_no_corrections_nothing_changes():
+    returns = to_returns(share([10, 20, 10], [1, 1, 1]))
+    assert with_corrections(returns, pd.Series(dtype=float)).equals(returns)
+
+def test_with_corrections_ignores_dates_the_share_does_not_have():
+    returns = to_returns(share([10, 20, 10], [1, 1, 1]))
+    corrections = pd.Series([0.5], index=[pd.Timestamp("1999-01-01")])
+    assert with_corrections(returns, corrections).equals(returns)
+
+def test_with_corrections_leaves_the_table_it_was_given_unchanged():
+    returns = to_returns(share([10, 20, 10], [1, 1, 1]))
+    before = returns.copy()
+    with_corrections(returns, pd.Series([0.5], index=[returns["date"][1]]))
+    assert returns.equals(before)
+
+def test_split_by_date_keeps_the_return_of_the_first_day_after_the_cutoff():
+    returns = to_returns(share([10, 20, 10, 10], [1, 1, 1, 1]))
+    before, after = split_by_date(returns, returns["date"][1])
+    assert len(before) == 1
+    assert np.allclose(after["log_return"], [-math.log(2), 0])

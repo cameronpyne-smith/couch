@@ -69,6 +69,20 @@ def clean_shares(prices_root, flagged, minimum_days=1260, maximum_idle=0.5, mini
     return kept, counts
 
 
+def to_returns(frame):
+    return pd.DataFrame(
+        {
+            "date": frame["date"].iloc[1:].to_numpy(),
+            "log_return": log_returns(frame["close"].to_numpy()),
+        }
+    )
+
+
+def with_corrections(returns, corrections):
+    corrected = returns["date"].map(corrections).fillna(returns["log_return"])
+    return returns.assign(log_return=corrected)
+
+
 def is_unseen_share(market, name):
     return zlib.crc32(f"{market}/{name}".encode()) % 10 == 0
 

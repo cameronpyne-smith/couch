@@ -1,6 +1,6 @@
 import torch
 
-from projects.market_generator.flow import VelocityNetwork, blend, velocity
+from projects.market_generator.flow import VelocityNetwork, blend, train, training_loss, velocity
 
 
 def examples():
@@ -89,3 +89,44 @@ def test_every_parameter_of_the_network_gets_a_gradient():
     loss.backward()
     assert all(parameter.grad is not None for parameter in model.parameters())
     assert any(parameter.grad.abs().sum() > 0 for parameter in model.parameters())
+
+
+def bell_curve_windows():
+    return torch.randn(2000, 16, generator=torch.Generator().manual_seed(1))
+
+
+def small_network():
+    torch.manual_seed(0)
+    return VelocityNetwork(length=16, hidden=64)
+
+
+def test_training_loss_is_a_single_number():
+    assert training_loss(small_network(), bell_curve_windows()).shape == ()
+
+
+def test_untrained_network_scores_near_two():
+    torch.manual_seed(0)
+    assert 1.5 < training_loss(small_network(), bell_curve_windows()).item() < 2.5
+
+
+def test_train_gives_one_loss_per_step():
+    assert len(train(small_network(), bell_curve_windows(), steps=7)) == 7
+
+
+def test_training_on_bell_curve_windows_reaches_the_best_possible_loss():
+    losses = train(small_network(), bell_curve_windows(), steps=1500)
+    assert sum(losses[:20]) / 20 > 1.9
+    assert 1.5 < sum(losses[-100:]) / 100 < 1.7
+
+
+def test_training_changes_the_weights():
+    model = small_network()
+    before = [parameter.clone() for parameter in model.parameters()]
+    train(model, bell_curve_windows(), steps=5)
+    assert any(not torch.equal(old, new) for old, new in zip(before, model.parameters()))
+
+
+def test_a_fully_predictable_window_trains_well_below_one():
+    pattern = torch.linspace(-1.5, 1.5, 16).repeat(500, 1)
+    losses = train(small_network(), pattern, steps=1500)
+    assert sum(losses[-50:]) / 50 < 0.5

@@ -1,6 +1,6 @@
 import torch
 
-from projects.market_generator.flow import VelocityNetwork, blend, train, training_loss, velocity
+from projects.market_generator.flow import VelocityNetwork, blend, sample, train, training_loss, velocity
 
 
 def examples():
@@ -130,3 +130,36 @@ def test_a_fully_predictable_window_trains_well_below_one():
     pattern = torch.linspace(-1.5, 1.5, 16).repeat(500, 1)
     losses = train(small_network(), pattern, steps=1500)
     assert sum(losses[-50:]) / 50 < 0.5
+
+
+def test_sample_gives_the_requested_number_of_windows():
+    assert sample(small_network(), 5, 16).shape == (5, 16)
+
+
+def test_sampling_with_the_exact_velocity_lands_on_the_target():
+    target = torch.linspace(-1.5, 1.5, 16)
+    samples = sample(lambda blended, time: (blended - target) / time, 5, 16)
+    assert torch.allclose(samples, target.repeat(5, 1), atol=1e-4)
+
+
+def test_one_step_with_the_exact_velocity_also_lands_on_the_target():
+    target = torch.linspace(-1.5, 1.5, 16)
+    samples = sample(lambda blended, time: (blended - target) / time, 5, 16, steps=1)
+    assert torch.allclose(samples, target.repeat(5, 1), atol=1e-4)
+
+
+def test_samples_differ_from_each_other():
+    samples = sample(small_network(), 2, 16)
+    assert not torch.allclose(samples[0], samples[1])
+
+
+def test_samples_carry_no_gradients():
+    assert not sample(small_network(), 2, 16).requires_grad
+
+
+def test_a_network_trained_on_one_pattern_samples_that_pattern():
+    pattern = torch.linspace(-1.5, 1.5, 16)
+    model = small_network()
+    train(model, pattern.repeat(500, 1), steps=1500)
+    samples = sample(model, 20, 16)
+    assert (samples - pattern).abs().mean() < 0.15

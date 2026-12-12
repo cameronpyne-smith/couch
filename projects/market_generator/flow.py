@@ -41,3 +41,12 @@ def train(network, windows, steps, batch_size=256, learning_rate=1e-3):
         optimiser.step()
         losses.append(loss.item())
     return losses
+
+
+@torch.no_grad()
+def sample(network, count, length, steps=50, device="cpu"):
+    windows = torch.randn(count, length, device=device)
+    for step in range(steps):
+        time = torch.full((count, 1), 1 - step / steps, device=device)
+        windows = windows - network(windows, time) / steps
+    return windows

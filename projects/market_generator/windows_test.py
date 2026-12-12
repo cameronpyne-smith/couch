@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
+import torch
 
-from projects.market_generator.windows import scale, windows
+from projects.market_generator.windows import scale, stack_shares, take_windows, windows
 
 
 def test_ten_returns_cut_to_length_four_give_seven_windows():
@@ -48,3 +49,63 @@ def test_scale_leaves_the_returns_it_was_given_unchanged():
 def test_a_series_that_never_moves_cannot_be_scaled():
     with pytest.raises(AssertionError):
         scale(np.zeros(10))
+
+
+def two_shares():
+    rng = np.random.default_rng(0)
+    return {"long": rng.normal(0, 0.01, size=10), "short": rng.normal(0, 0.05, size=6)}
+
+
+def test_stack_shares_joins_every_share_into_one_series():
+    series, starts = stack_shares(two_shares(), 4)
+    assert len(series) == 16
+    assert len(starts) == 7 + 3
+
+
+def test_no_window_crosses_from_one_share_into_the_next():
+    series, starts = stack_shares(two_shares(), 4)
+    assert list(starts) == [0, 1, 2, 3, 4, 5, 6, 10, 11, 12]
+
+
+def test_a_share_too_short_for_one_window_is_left_out():
+    shares = two_shares()
+    shares["tiny"] = np.array([0.01, -0.01, 0.02])
+    series, starts = stack_shares(shares, 4)
+    assert len(series) == 16
+    assert len(starts) == 10
+
+
+def test_a_share_left_out_does_not_shift_the_ones_after_it():
+    shares = {"tiny": np.array([0.01, -0.01, 0.02]), **two_shares()}
+    series, starts = stack_shares(shares, 4)
+    assert list(starts) == [0, 1, 2, 3, 4, 5, 6, 10, 11, 12]
+
+
+def test_each_share_is_scaled_by_its_own_spread():
+    series, starts = stack_shares(two_shares(), 4)
+    assert series[:10].std() == pytest.approx(1.0)
+    assert series[10:].std() == pytest.approx(1.0)
+
+
+def test_stacking_no_shares_gives_nothing():
+    series, starts = stack_shares({}, 4)
+    assert len(series) == 0
+    assert len(starts) == 0
+
+
+def test_take_windows_cuts_each_window_from_its_start():
+    series, starts = stack_shares(two_shares(), 4)
+    series, starts = torch.tensor(series), torch.tensor(starts)
+    taken = take_windows(series, starts[[0, 7, 9]], 4)
+    assert taken.shape == (3, 4)
+    assert torch.equal(taken[0], series[0:4])
+    assert torch.equal(taken[1], series[10:14])
+    assert torch.equal(taken[2], series[12:16])
+
+
+def test_taking_every_start_matches_cutting_each_share_alone():
+    shares = two_shares()
+    series, starts = stack_shares(shares, 4)
+    taken = take_windows(torch.tensor(series), torch.tensor(starts), 4).numpy()
+    alone = np.concatenate([windows(scale(returns)[0], 4) for returns in shares.values()])
+    assert np.allclose(taken, alone)

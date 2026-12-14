@@ -5,8 +5,10 @@ import numpy as np
 import pytest
 
 from projects.market_generator.fingerprints import (
+    clustering_within_windows,
     correlation,
     direction_memory,
+    lag_profile,
     leverage_effect,
     measure,
     measure_shares,
@@ -150,3 +152,46 @@ def test_median_across_shares_leaves_out_undefined_values():
         {"flat": np.zeros(100), "alternating": np.tile([0.01, -0.01], 500)}
     )
     assert table["direction_memory"].median() == pytest.approx(-1.0)
+
+
+def spells_lasting(spell, days, seed=0):
+    rng = np.random.default_rng(seed)
+    scale = np.repeat(rng.choice([0.5, 2.0], size=days // spell), spell)
+    return scale * rng.normal(size=len(scale))
+
+
+def test_lag_profile_gives_one_value_per_lag():
+    returns = spells_lasting(spell=50, days=20_000)
+    profile = lag_profile(returns, volatility_clustering, [1, 10])
+    assert list(profile) == [1, 10]
+    assert profile[1] == volatility_clustering(returns, lag=1)
+    assert profile[10] == volatility_clustering(returns, lag=10)
+
+
+def test_clustering_fades_once_the_lag_is_longer_than_a_spell():
+    returns = spells_lasting(spell=50, days=200_000)
+    profile = lag_profile(returns, volatility_clustering, [1, 25, 200])
+    assert profile[1] > profile[25] > 0.05
+    assert abs(profile[200]) < 0.02
+
+
+def test_lag_longer_than_the_series_is_undefined():
+    profile = lag_profile(np.array([0.01, -0.02, 0.03]), direction_memory, [1, 5])
+    assert not np.isnan(profile[1])
+    assert np.isnan(profile[5])
+
+
+def test_clustering_within_windows_ignores_pairs_that_cross_a_join():
+    rng = np.random.default_rng(0)
+    scale = rng.choice([0.5, 2.0], size=(5_000, 1))
+    windows = scale * rng.normal(size=(5_000, 8))
+    joined = windows.ravel()
+    within = clustering_within_windows(windows, lag=4)
+    assert within > 0.15
+    assert volatility_clustering(joined, lag=4) < within * 0.7
+    assert abs(volatility_clustering(joined, lag=8)) < 0.02
+
+
+def test_clustering_within_windows_equals_the_plain_measure_for_one_window():
+    returns = spells_lasting(spell=50, days=5_000)
+    assert np.isclose(clustering_within_windows(returns[None, :], lag=3), volatility_clustering(returns, lag=3))

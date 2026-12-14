@@ -33,6 +33,15 @@ def unchanged_share(returns):
     return (returns == 0).mean()
 
 
+def lag_profile(returns, fingerprint, lags):
+    return {lag: fingerprint(returns, lag=lag) if lag < len(returns) else np.nan for lag in lags}
+
+
+def clustering_within_windows(windows, lag):
+    sizes = np.abs(windows)
+    return correlation(sizes[:, :-lag].ravel(), sizes[:, lag:].ravel())
+
+
 FINGERPRINTS = {
     "tail_share": tail_share,
     "volatility_clustering": volatility_clustering,

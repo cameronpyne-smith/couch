@@ -5,8 +5,10 @@ import torch
 from projects.market_generator.windows import (
     add_flags,
     apply_flags,
+    describe,
     scale,
     stack_shares,
+    standardise,
     take_windows,
     windows,
 )
@@ -64,44 +66,44 @@ def two_shares():
 
 
 def test_stack_shares_joins_every_share_into_one_series():
-    series, starts = stack_shares(two_shares(), 4)
+    series, starts, owners, descriptions = stack_shares(two_shares(), 4)
     assert len(series) == 16
     assert len(starts) == 7 + 3
 
 
 def test_no_window_crosses_from_one_share_into_the_next():
-    series, starts = stack_shares(two_shares(), 4)
+    series, starts, owners, descriptions = stack_shares(two_shares(), 4)
     assert list(starts) == [0, 1, 2, 3, 4, 5, 6, 10, 11, 12]
 
 
 def test_a_share_too_short_for_one_window_is_left_out():
     shares = two_shares()
     shares["tiny"] = np.array([0.01, -0.01, 0.02])
-    series, starts = stack_shares(shares, 4)
+    series, starts, owners, descriptions = stack_shares(shares, 4)
     assert len(series) == 16
     assert len(starts) == 10
 
 
 def test_a_share_left_out_does_not_shift_the_ones_after_it():
     shares = {"tiny": np.array([0.01, -0.01, 0.02]), **two_shares()}
-    series, starts = stack_shares(shares, 4)
+    series, starts, owners, descriptions = stack_shares(shares, 4)
     assert list(starts) == [0, 1, 2, 3, 4, 5, 6, 10, 11, 12]
 
 
 def test_each_share_is_scaled_by_its_own_spread():
-    series, starts = stack_shares(two_shares(), 4)
+    series, starts, owners, descriptions = stack_shares(two_shares(), 4)
     assert series[:10].std() == pytest.approx(1.0)
     assert series[10:].std() == pytest.approx(1.0)
 
 
 def test_stacking_no_shares_gives_nothing():
-    series, starts = stack_shares({}, 4)
+    series, starts, owners, descriptions = stack_shares({}, 4)
     assert len(series) == 0
     assert len(starts) == 0
 
 
 def test_take_windows_cuts_each_window_from_its_start():
-    series, starts = stack_shares(two_shares(), 4)
+    series, starts, owners, descriptions = stack_shares(two_shares(), 4)
     series, starts = torch.tensor(series), torch.tensor(starts)
     taken = take_windows(series, starts[[0, 7, 9]], 4)
     assert taken.shape == (3, 4)
@@ -112,7 +114,7 @@ def test_take_windows_cuts_each_window_from_its_start():
 
 def test_taking_every_start_matches_cutting_each_share_alone():
     shares = two_shares()
-    series, starts = stack_shares(shares, 4)
+    series, starts, owners, descriptions = stack_shares(shares, 4)
     taken = take_windows(torch.tensor(series), torch.tensor(starts), 4).numpy()
     alone = np.concatenate([windows(scale(returns)[0], 4) for returns in shares.values()])
     assert np.allclose(taken, alone)
@@ -147,3 +149,62 @@ def test_apply_flags_leaves_unflagged_days_alone_even_when_tiny():
 def test_adding_then_applying_flags_gives_back_the_windows():
     windows_ = torch.tensor([[0.5, 0.0, -0.2], [0.0, 0.0, 1.0]])
     assert torch.equal(apply_flags(add_flags(windows_)), windows_)
+
+
+def test_describe_gives_the_log_of_the_typical_move_and_the_unchanged_rate():
+    returns = np.array([0.02, 0.0, -0.02, 0.0, 0.01, -0.01, 0.03, -0.03])
+    description = describe(returns)
+    assert description.shape == (2,)
+    assert description[0] == pytest.approx(np.log(returns.std()))
+    assert description[1] == 0.25
+
+
+def test_doubling_every_return_adds_log_two_to_the_first_value_only():
+    returns = np.array([0.02, 0.0, -0.02, 0.0, 0.01, -0.01, 0.03, -0.03])
+    once, twice = describe(returns), describe(returns * 2)
+    assert twice[0] - once[0] == pytest.approx(np.log(2))
+    assert twice[1] == once[1]
+
+
+def test_a_series_that_never_moves_cannot_be_described():
+    with pytest.raises(AssertionError):
+        describe(np.zeros(10))
+
+
+def test_standardise_centres_each_column_and_gives_it_a_spread_of_one():
+    descriptions = np.random.default_rng(0).normal([-4.0, 0.05], [0.5, 0.02], size=(200, 2))
+    standard, mean, spread = standardise(descriptions)
+    assert np.allclose(standard.mean(axis=0), 0)
+    assert np.allclose(standard.std(axis=0), 1)
+
+
+def test_standardise_can_be_undone_with_what_it_returns():
+    descriptions = np.random.default_rng(0).normal([-4.0, 0.05], [0.5, 0.02], size=(200, 2))
+    standard, mean, spread = standardise(descriptions)
+    assert np.allclose(standard * spread + mean, descriptions)
+
+
+def test_stack_shares_gives_one_owner_for_every_start():
+    series, starts, owners, descriptions = stack_shares(two_shares(), 4)
+    assert list(owners) == [0] * 7 + [1] * 3
+
+
+def test_stack_shares_describes_each_share_from_its_unscaled_returns():
+    shares = two_shares()
+    series, starts, owners, descriptions = stack_shares(shares, 4)
+    assert descriptions.shape == (2, 2)
+    assert np.allclose(descriptions[0], describe(shares["long"]))
+    assert np.allclose(descriptions[1], describe(shares["short"]))
+
+
+def test_a_share_left_out_takes_no_owner_number():
+    shares = {"tiny": np.array([0.01, -0.01, 0.02]), **two_shares()}
+    series, starts, owners, descriptions = stack_shares(shares, 4)
+    assert list(owners) == [0] * 7 + [1] * 3
+    assert np.allclose(descriptions[0], describe(shares["long"]))
+
+
+def test_stacking_no_shares_gives_no_owners_or_descriptions():
+    series, starts, owners, descriptions = stack_shares({}, 4)
+    assert len(owners) == 0
+    assert descriptions.shape == (0, 2)

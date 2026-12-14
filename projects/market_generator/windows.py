@@ -14,19 +14,41 @@ def scale(returns):
     return returns / spread, spread
 
 
+def describe(returns):
+    spread = returns.std()
+    assert spread > 0
+    return np.array([np.log(spread), (returns == 0).mean()])
+
+
+def standardise(descriptions):
+    mean = descriptions.mean(axis=0)
+    spread = descriptions.std(axis=0)
+    return (descriptions - mean) / spread, mean, spread
+
+
 def stack_shares(returns_by_share, length):
-    pieces, starts = [], []
+    pieces, starts, owners, descriptions = [], [], [], []
     offset = 0
     for returns in returns_by_share.values():
         if len(returns) < length:
             continue
+        number = len(pieces)
+        count = len(returns) - length + 1
         scaled, spread = scale(returns)
         pieces.append(scaled)
-        starts.append(offset + np.arange(len(returns) - length + 1))
+        descriptions.append(describe(returns))
+        starts.append(offset + np.arange(count))
+        owners.append(np.full(count, number))
         offset += len(returns)
     if not pieces:
-        return np.empty(0), np.empty(0, dtype=np.int64)
-    return np.concatenate(pieces), np.concatenate(starts)
+        empty = np.empty(0, dtype=np.int64)
+        return np.empty(0), empty, empty, np.empty((0, 2))
+    return (
+        np.concatenate(pieces),
+        np.concatenate(starts),
+        np.concatenate(owners),
+        np.stack(descriptions),
+    )
 
 
 def take_windows(series, starts, length):
@@ -43,3 +65,9 @@ def apply_flags(flagged):
     length = flagged.shape[1] // 2
     returns, flags = flagged[:, :length], flagged[:, length:]
     return torch.where(flags > 0, 0.0, returns).to(flagged.dtype)
+
+def describe(returns):
+    assert returns.std() > 0
+    first = np.log(returns.std())
+    second = (returns == 0).mean()
+    return np.array([first, second ])

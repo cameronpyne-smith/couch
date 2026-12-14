@@ -149,13 +149,13 @@ def test_sample_gives_the_requested_number_of_windows():
 
 def test_sampling_with_the_exact_velocity_lands_on_the_target():
     target = torch.linspace(-1.5, 1.5, 16)
-    samples = sample(lambda blended, time: (blended - target) / time, 5, 16)
+    samples = sample(lambda blended, time, description: (blended - target) / time, 5, 16)
     assert torch.allclose(samples, target.repeat(5, 1), atol=1e-4)
 
 
 def test_one_step_with_the_exact_velocity_also_lands_on_the_target():
     target = torch.linspace(-1.5, 1.5, 16)
-    samples = sample(lambda blended, time: (blended - target) / time, 5, 16, steps=1)
+    samples = sample(lambda blended, time, description: (blended - target) / time, 5, 16, steps=1)
     assert torch.allclose(samples, target.repeat(5, 1), atol=1e-4)
 
 
@@ -178,20 +178,22 @@ def test_a_network_trained_on_one_pattern_samples_that_pattern():
 
 def test_batches_from_windows_draws_rows_of_the_windows():
     windows = bell_curve_windows()
-    batch = batches_from_windows(windows, batch_size=32)()
+    batch, description = batches_from_windows(windows, batch_size=32)()
+    assert description is None
     assert batch.shape == (32, 16)
     assert all((windows == row).all(dim=1).any() for row in batch)
 
 
 def test_batches_from_windows_draws_a_different_batch_each_time():
     draw = batches_from_windows(bell_curve_windows(), batch_size=32)
-    assert not torch.equal(draw(), draw())
+    assert not torch.equal(draw()[0], draw()[0])
 
 
 def test_batches_from_series_draws_windows_that_start_at_a_valid_start():
     series = torch.arange(100.0)
     starts = torch.tensor([0, 10, 50])
-    batch = batches_from_series(series, starts, length=4, batch_size=64)()
+    batch, description = batches_from_series(series, starts, length=4, batch_size=64)()
+    assert description is None
     assert batch.shape == (64, 4)
     assert set(batch[:, 0].tolist()) <= {0.0, 10.0, 50.0}
     assert torch.equal(batch[:, 3], batch[:, 0] + 3)
@@ -206,12 +208,12 @@ def test_training_from_a_series_lowers_the_loss():
 
 def test_batches_with_flags_doubles_the_width_of_each_batch():
     draw = batches_with_flags(batches_from_windows(bell_curve_windows(), batch_size=32))
-    assert draw().shape == (32, 32)
+    assert draw()[0].shape == (32, 32)
 
 
 def test_batches_with_flags_flags_the_unchanged_days():
     windows = torch.tensor([[0.5, 0.0, -0.2, 0.0]]).repeat(10, 1)
-    batch = batches_with_flags(batches_from_windows(windows, batch_size=4))()
+    batch, description = batches_with_flags(batches_from_windows(windows, batch_size=4))()
     assert batch[:, 4:].tolist() == [[-1.0, 1.0, -1.0, 1.0]] * 4
 
 
@@ -226,3 +228,60 @@ def test_a_network_trained_with_flags_samples_exact_zeros_on_the_unchanged_days(
     assert (samples[:, [1, 2, 5]] == 0).all()
     assert (samples[:, [0, 3, 4, 6, 7]] != 0).all()
     assert (samples - pattern).abs().mean() < 0.15
+
+
+def described_network():
+    torch.manual_seed(0)
+    return VelocityNetwork(length=16, hidden=64, described=2)
+
+
+def test_described_network_output_has_the_shape_of_the_windows():
+    model = described_network()
+    assert model(torch.randn(8, 16), torch.rand(8, 1), torch.randn(8, 2)).shape == (8, 16)
+
+
+def test_described_network_answer_depends_on_the_description():
+    model = described_network()
+    blended, time = torch.randn(8, 16), torch.rand(8, 1)
+    first = model(blended, time, torch.full((8, 2), -1.0))
+    second = model(blended, time, torch.full((8, 2), 1.0))
+    assert not torch.allclose(first, second)
+
+
+def test_training_loss_accepts_a_description():
+    loss = training_loss(described_network(), torch.randn(8, 16), torch.randn(8, 2))
+    assert loss.shape == ()
+
+
+def test_batches_from_series_give_each_window_its_own_shares_description():
+    series = torch.arange(100.0)
+    starts = torch.tensor([0, 10, 50])
+    owners = torch.tensor([0, 0, 1])
+    descriptions = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    draw = batches_from_series(series, starts, 4, 64, owners, descriptions)
+    batch, description = draw()
+    assert description.shape == (64, 2)
+    from_second_share = batch[:, 0] == 50.0
+    assert (description[from_second_share] == torch.tensor([3.0, 4.0])).all()
+    assert (description[~from_second_share] == torch.tensor([1.0, 2.0])).all()
+
+
+def test_batches_with_flags_pass_the_description_through():
+    series = torch.arange(100.0)
+    draw = batches_from_series(series, torch.tensor([0, 10]), 4, 8, torch.tensor([0, 1]), torch.tensor([[1.0], [2.0]]))
+    batch, description = batches_with_flags(draw)()
+    assert batch.shape == (8, 8)
+    assert description.shape == (8, 1)
+
+
+def test_a_network_samples_the_pattern_that_goes_with_each_description():
+    rising, falling = torch.linspace(-1.5, 1.5, 16), torch.linspace(1.5, -1.5, 16)
+    series = torch.cat([rising, falling])
+    starts, owners = torch.tensor([0, 16]), torch.tensor([0, 1])
+    descriptions = torch.tensor([[-1.0, 0.5], [1.0, -0.5]])
+    model = described_network()
+    train(model, batches_from_series(series, starts, 16, 256, owners, descriptions), steps=2000)
+    asked = descriptions.repeat_interleave(10, dim=0)
+    samples = sample(model, 20, 16, description=asked)
+    assert (samples[:10] - rising).abs().mean() < 0.2
+    assert (samples[10:] - falling).abs().mean() < 0.2

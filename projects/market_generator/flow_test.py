@@ -388,10 +388,37 @@ def test_the_convolutional_network_returns_the_shape_it_was_given_at_any_length(
     model = ConvolutionalVelocityNetwork(hidden=16)
     for days in (64, 1024):
         blended = torch.randn(4, 2 * days)
-        assert model(blended, None).shape == (4, 2 * days)
+        assert model(blended, torch.rand(4, 1)).shape == (4, 2 * days)
 
 
-def test_the_convolutional_network_registers_both_layers_for_training():
-    model = ConvolutionalVelocityNetwork(hidden=16)
+def test_the_convolutional_network_registers_every_layer_for_training():
+    model = ConvolutionalVelocityNetwork(hidden=16, described=2)
     shapes = [tuple(weights.shape) for weights in model.parameters()]
-    assert shapes == [(16, 2, 3), (16,), (2, 16, 1), (2,)]
+    assert shapes == [(16, 2, 3), (16,), (16, 3), (16,), (16, 16), (16,), (2, 16, 1), (2,)]
+
+
+def test_the_convolutional_network_answers_differently_at_a_different_time():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=16)
+    blended = torch.randn(4, 128)
+    early, late = model(blended, torch.full((4, 1), 0.1)), model(blended, torch.full((4, 1), 0.9))
+    assert not torch.allclose(early, late)
+
+
+def test_the_convolutional_network_answers_differently_for_a_different_description():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=16, described=2)
+    blended, time = torch.randn(4, 128), torch.full((4, 1), 0.5)
+    calm, stormy = model(blended, time, torch.zeros(4, 2)), model(blended, time, torch.ones(4, 2))
+    assert not torch.allclose(calm, stormy)
+
+
+def test_the_convolutional_network_tells_each_window_only_its_own_time():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=16)
+    blended = torch.randn(2, 128)
+    time = torch.tensor([[0.2], [0.8]])
+    changed = torch.tensor([[0.2], [0.3]])
+    first, second = model(blended, time), model(blended, changed)
+    assert torch.allclose(first[0], second[0])
+    assert not torch.allclose(first[1], second[1])

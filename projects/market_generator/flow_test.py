@@ -392,9 +392,11 @@ def test_the_convolutional_network_returns_the_shape_it_was_given_at_any_length(
 
 
 def test_the_convolutional_network_registers_every_layer_for_training():
-    model = ConvolutionalVelocityNetwork(hidden=16, described=2)
+    model = ConvolutionalVelocityNetwork(hidden=16, described=2, depth=2)
     shapes = [tuple(weights.shape) for weights in model.parameters()]
-    assert shapes == [(16, 2, 3), (16,), (16, 3), (16,), (16, 16), (16,), (2, 16, 1), (2,)]
+    enter, told = [(16, 2, 3), (16,)], [(16, 3), (16,), (16, 16), (16,)]
+    convolutions, mixes = [(16, 16, 3), (16,)] * 2, [(16, 16), (16,)] * 2
+    assert shapes == enter + told + convolutions + mixes + [(2, 16, 1), (2,)]
 
 
 def test_the_convolutional_network_answers_differently_at_a_different_time():
@@ -422,3 +424,45 @@ def test_the_convolutional_network_tells_each_window_only_its_own_time():
     first, second = model(blended, time), model(blended, changed)
     assert torch.allclose(first[0], second[0])
     assert not torch.allclose(first[1], second[1])
+
+
+def moved_days(model, days, day):
+    blended = torch.randn(1, 2 * days)
+    nudged = blended.clone()
+    nudged[0, day] += 1.0
+    time = torch.full((1, 1), 0.5)
+    change = (model(nudged, time) - model(blended, time)).view(2, days)
+    return (change.abs().amax(dim=0) > 0).nonzero().flatten()
+
+
+def test_one_changed_day_moves_only_the_days_within_reach():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=16, depth=3)
+    moved = moved_days(model, 64, 32)
+    assert moved.min() == 24
+    assert moved.max() == 40
+
+
+def test_each_extra_block_doubles_the_added_reach():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=16, depth=5)
+    moved = moved_days(model, 128, 64)
+    assert moved.min() == 32
+    assert moved.max() == 96
+
+
+def test_the_default_depth_lets_every_day_reach_every_other_in_1024_days():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=8)
+    moved = moved_days(model, 1024, 0)
+    assert moved.min() == 0
+    assert moved.max() == 1023
+
+
+def test_the_convolutional_network_learns_to_remove_noise():
+    torch.manual_seed(0)
+    wave = torch.sin(torch.arange(64.0) * torch.pi / 8)
+    windows = torch.cat([wave, -torch.ones(64)])[None, :].repeat(256, 1)
+    model = ConvolutionalVelocityNetwork(hidden=32, depth=4)
+    losses = train(model, lambda: (windows, None), steps=300)
+    assert sum(losses[-20:]) / 20 < 0.5 * sum(losses[:20]) / 20

@@ -35,7 +35,7 @@ class VelocityNetwork(nn.Module):
 
 
 class ConvolutionalVelocityNetwork(nn.Module):
-    def __init__(self, hidden=256, described=0):
+    def __init__(self, hidden=256, described=0, depth=10):
         super().__init__()
         self.enter = nn.Conv1d(2, hidden, 3, padding=1)
         self.told = nn.Sequential(
@@ -43,6 +43,13 @@ class ConvolutionalVelocityNetwork(nn.Module):
             nn.SiLU(),
             nn.Linear(hidden, hidden),
         )
+        self.convolutions = nn.ModuleList(
+            [
+                nn.Conv1d(hidden, hidden, 3, dilation=2**block, padding=2**block)
+                for block in range(depth)
+            ]
+        )
+        self.mixes = nn.ModuleList([nn.Linear(hidden, hidden) for _ in range(depth)])
         self.leave = nn.Conv1d(hidden, 2, 1)
 
     def forward(self, blended, time, description=None):
@@ -52,7 +59,10 @@ class ConvolutionalVelocityNetwork(nn.Module):
             inputs.append(description)
         told = self.told(torch.cat(inputs, dim=1))
         reshaped = blended.view(count, 2, -1)
-        hidden = self.enter(reshaped) + told[:, :, None]
+        hidden = self.enter(reshaped)
+        for convolution, mix in zip(self.convolutions, self.mixes):
+            informed = hidden + mix(told)[:, :, None]
+            hidden = hidden + convolution(nn.functional.silu(informed))
         activated = nn.functional.silu(hidden)
         result = self.leave(activated)
         flattened = result.reshape(count, -1)

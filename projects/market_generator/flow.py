@@ -33,6 +33,23 @@ class VelocityNetwork(nn.Module):
             inputs.append(description)
         return self.layers(torch.cat(inputs, dim=1))
 
+
+class ConvolutionalVelocityNetwork(nn.Module):
+    def __init__(self, hidden=256, described=0):
+        super().__init__()
+        self.enter = nn.Conv1d(2, hidden, 3, padding=1)
+        self.leave = nn.Conv1d(hidden, 2, 1)
+
+    def forward(self, blended, time, description=None):
+        count = blended.shape[0]
+        reshaped = blended.view(count, 2, -1)
+        hidden = self.enter(reshaped)
+        activated = nn.functional.silu(hidden)
+        result = self.leave(activated)
+        flattened = result.reshape(count, -1)
+        return flattened
+
+
 def training_loss(network, windows, description=None):
     noise = torch.randn_like(windows)
     time = torch.rand(len(windows), 1, device=windows.device)
@@ -127,7 +144,7 @@ def sample_chain(
     for _ in range(links):
         room = torch.full((count,), made.shape[1], device=device)
         days = longest_fitting(sizes, room)
-        past = nn.functional.pad(made, (widest, 0))[:, -widest:]
+        past = nn.functional.pad(made, (widest, 0))[:, made.shape[1] :]
         told = flag_history(past, days)
         if description is not None:
             told = torch.cat([description, told], dim=1)

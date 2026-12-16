@@ -2,6 +2,7 @@ import torch
 
 from projects.market_generator.windows import apply_flags
 from projects.market_generator.flow import (
+    ConvolutionalVelocityNetwork,
     VelocityNetwork,
     batches_from_series,
     batches_from_windows,
@@ -343,6 +344,13 @@ def test_sample_chain_gives_one_window_per_link():
     assert made.shape == (5, 12)
 
 
+def test_sample_chain_with_no_history_places_windows_end_to_end():
+    torch.manual_seed(0)
+    model = VelocityNetwork(8, hidden=16)
+    made = sample_chain(model, 5, 4, 3, [0], steps=4)
+    assert made.shape == (5, 12)
+
+
 def test_sample_chain_keeps_the_starting_window_in_front():
     torch.manual_seed(0)
     model = VelocityNetwork(8, hidden=16, described=8)
@@ -373,3 +381,17 @@ def test_a_chain_continues_the_pattern_of_the_days_before():
     made = sample_chain(model, 2, 8, 2, [8], start=start)
     assert (made[0] - wave[:24]).abs().mean() < 0.25
     assert (made[1] + wave[:24]).abs().mean() < 0.25
+
+
+def test_the_convolutional_network_returns_the_shape_it_was_given_at_any_length():
+    torch.manual_seed(0)
+    model = ConvolutionalVelocityNetwork(hidden=16)
+    for days in (64, 1024):
+        blended = torch.randn(4, 2 * days)
+        assert model(blended, None).shape == (4, 2 * days)
+
+
+def test_the_convolutional_network_registers_both_layers_for_training():
+    model = ConvolutionalVelocityNetwork(hidden=16)
+    shapes = [tuple(weights.shape) for weights in model.parameters()]
+    assert shapes == [(16, 2, 3), (16,), (2, 16, 1), (2,)]

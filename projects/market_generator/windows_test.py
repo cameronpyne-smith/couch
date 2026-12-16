@@ -5,10 +5,13 @@ import torch
 from projects.market_generator.windows import (
     add_flags,
     apply_flags,
+    days_before,
     describe,
+    flag_history,
     scale,
     stack_shares,
     standardise,
+    take_history,
     take_windows,
     windows,
 )
@@ -208,3 +211,27 @@ def test_stacking_no_shares_gives_no_owners_or_descriptions():
     series, starts, owners, descriptions = stack_shares({}, 4)
     assert len(owners) == 0
     assert descriptions.shape == (0, 2)
+
+
+def test_days_before_counts_from_the_start_of_each_share():
+    shares = {"a": np.arange(1.0, 8.0), "b": np.arange(1.0, 6.0)}
+    series, starts, owners, descriptions = stack_shares(shares, 3)
+    assert days_before(starts, owners).tolist() == [0, 1, 2, 3, 4, 0, 1, 2]
+
+
+def test_flag_history_marks_moved_unchanged_and_absent_days():
+    past = torch.tensor([[9.0, 0.0, 2.0, 0.0]])
+    flagged = flag_history(past, torch.tensor([3]))
+    assert flagged.tolist() == [[0.0, 0.0, 2.0, 0.0, 0.0, 1.0, -1.0, 1.0]]
+
+
+def test_flag_history_with_no_days_is_all_absent():
+    flagged = flag_history(torch.ones(2, 4), torch.tensor([0, 0]))
+    assert (flagged == 0).all()
+
+
+def test_take_history_reads_the_days_before_the_start():
+    series = torch.arange(1.0, 21.0)
+    flagged = take_history(series, torch.tensor([10, 2]), torch.tensor([4, 2]), 4)
+    assert flagged[0].tolist() == [7.0, 8.0, 9.0, 10.0, -1.0, -1.0, -1.0, -1.0]
+    assert flagged[1].tolist() == [0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -1.0, -1.0]

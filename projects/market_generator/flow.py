@@ -1,7 +1,13 @@
 import torch
 from torch import nn
 
-from projects.market_generator.windows import add_flags, take_windows
+from projects.market_generator.windows import (
+    add_flags,
+    apply_flags,
+    flag_history,
+    take_history,
+    take_windows,
+)
 
 def blend(windows, noise, time):
     return (1 - time) * windows + time * noise
@@ -63,6 +69,31 @@ def batches_with_flags(draw_batch):
     return draw
 
 
+def longest_fitting(sizes, room):
+    fits = sizes[None, :] <= room[:, None]
+    return (sizes[None, :] * fits).amax(dim=1)
+
+
+def batches_with_history(
+    series, starts, room, length, sizes, batch_size=256, owners=None, descriptions=None
+):
+    sizes = torch.tensor(sorted(sizes), device=starts.device)
+    widest = int(sizes[-1])
+    assert (room >= sizes[0]).all()
+
+    def draw():
+        rows = torch.randint(len(starts), (batch_size,), device=starts.device)
+        asked = sizes[torch.randint(len(sizes), (batch_size,), device=starts.device)]
+        days = longest_fitting(sizes, torch.minimum(asked, room[rows]))
+        windows = add_flags(take_windows(series, starts[rows], length))
+        history = take_history(series, starts[rows], days, widest)
+        if owners is None:
+            return windows, history
+        return windows, torch.cat([descriptions[owners[rows]], history], dim=1)
+
+    return draw
+
+
 def train(network, draw_batch, steps, learning_rate=1e-3):
     optimiser = torch.optim.AdamW(network.parameters(), lr=learning_rate)
     losses = []
@@ -83,3 +114,23 @@ def sample(network, count, length, steps=50, device="cpu", description=None):
         time = torch.full((count, 1), 1 - step / steps, device=device)
         windows = windows - network(windows, time, description) / steps
     return windows
+
+
+@torch.no_grad()
+def sample_chain(
+    network, count, length, links, sizes, steps=50, device="cpu", description=None, start=None
+):
+    sizes = torch.tensor(sorted(sizes), device=device)
+    widest = int(sizes[-1])
+    made = torch.zeros(count, 0, device=device) if start is None else start
+    assert made.shape[1] >= sizes[0]
+    for _ in range(links):
+        room = torch.full((count,), made.shape[1], device=device)
+        days = longest_fitting(sizes, room)
+        past = nn.functional.pad(made, (widest, 0))[:, -widest:]
+        told = flag_history(past, days)
+        if description is not None:
+            told = torch.cat([description, told], dim=1)
+        window = sample(network, count, 2 * length, steps, device, told)
+        made = torch.cat([made, apply_flags(window)], dim=1)
+    return made

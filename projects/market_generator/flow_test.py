@@ -6,8 +6,10 @@ from projects.market_generator.flow import (
     batches_from_series,
     batches_from_windows,
     batches_with_flags,
+    batches_with_history,
     blend,
     sample,
+    sample_chain,
     train,
     training_loss,
     velocity,
@@ -285,3 +287,89 @@ def test_a_network_samples_the_pattern_that_goes_with_each_description():
     samples = sample(model, 20, 16, description=asked)
     assert (samples[:10] - rising).abs().mean() < 0.2
     assert (samples[10:] - falling).abs().mean() < 0.2
+
+
+def counting_series():
+    series = torch.arange(1.0, 201.0)
+    starts = torch.arange(0, 190)
+    return series, starts, starts.clone()
+
+
+def test_batches_with_history_give_the_days_just_before_each_window():
+    series, starts, room = counting_series()
+    keep = room >= 8
+    draw = batches_with_history(series, starts[keep], room[keep], 4, [8], 64)
+    windows, history = draw()
+    assert windows.shape == (64, 8)
+    assert history.shape == (64, 16)
+    assert (history[:, 7] == windows[:, 0] - 1).all()
+    assert (history[:, 0] == windows[:, 0] - 8).all()
+    assert (history[:, 8:] == -1).all()
+
+
+def test_batches_with_history_never_reach_back_further_than_the_room():
+    series, starts, room = counting_series()
+    draw = batches_with_history(series, starts, room, 4, [0, 2, 8], 512)
+    windows, history = draw()
+    present = (history[:, 8:] != 0).sum(dim=1)
+    before = windows[:, 0] - 1
+    assert (present <= before).all()
+    assert set(present.tolist()) == {0, 2, 8}
+    assert (history[:, :8][history[:, 8:] == 0] == 0).all()
+
+
+def test_batches_with_history_refuse_starts_without_enough_room():
+    series, starts, room = counting_series()
+    try:
+        batches_with_history(series, starts, room, 4, [8], 64)
+    except AssertionError:
+        return
+    assert False
+
+
+def test_batches_with_history_put_the_share_description_first():
+    series, starts, room = counting_series()
+    owners = torch.zeros(len(starts), dtype=torch.long)
+    draw = batches_with_history(series, starts, room, 4, [0, 8], 32, owners, torch.tensor([[5.0, 6.0]]))
+    windows, description = draw()
+    assert description.shape == (32, 2 + 16)
+    assert (description[:, :2] == torch.tensor([5.0, 6.0])).all()
+
+
+def test_sample_chain_gives_one_window_per_link():
+    torch.manual_seed(0)
+    model = VelocityNetwork(8, hidden=16, described=16)
+    made = sample_chain(model, 5, 4, 3, [0, 4, 8], steps=4)
+    assert made.shape == (5, 12)
+
+
+def test_sample_chain_keeps_the_starting_window_in_front():
+    torch.manual_seed(0)
+    model = VelocityNetwork(8, hidden=16, described=8)
+    start = torch.randn(5, 4)
+    made = sample_chain(model, 5, 4, 2, [4], steps=4, start=start)
+    assert made.shape == (5, 12)
+    assert (made[:, :4] == start).all()
+
+
+def test_sample_chain_needs_a_start_when_every_size_needs_history():
+    model = VelocityNetwork(8, hidden=16, described=8)
+    try:
+        sample_chain(model, 5, 4, 2, [4], steps=4)
+    except AssertionError:
+        return
+    assert False
+
+
+def test_a_chain_continues_the_pattern_of_the_days_before():
+    torch.manual_seed(0)
+    wave = torch.sin(torch.arange(400.0) * torch.pi / 8) + 2
+    series = torch.cat([wave, -wave])
+    starts = torch.cat([torch.arange(8, 392), torch.arange(408, 792)])
+    room = torch.full((len(starts),), 8)
+    model = VelocityNetwork(16, hidden=128, described=16)
+    train(model, batches_with_history(series, starts, room, 8, [8], 256), steps=3000)
+    start = torch.stack([wave[:8], -wave[:8]])
+    made = sample_chain(model, 2, 8, 2, [8], start=start)
+    assert (made[0] - wave[:24]).abs().mean() < 0.25
+    assert (made[1] + wave[:24]).abs().mean() < 0.25

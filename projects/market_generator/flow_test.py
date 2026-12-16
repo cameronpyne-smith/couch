@@ -6,6 +6,7 @@ from projects.market_generator.flow import (
     VelocityNetwork,
     batches_from_series,
     batches_from_windows,
+    batches_of_mixed_length,
     batches_with_flags,
     batches_with_history,
     blend,
@@ -231,6 +232,42 @@ def test_a_network_trained_with_flags_samples_exact_zeros_on_the_unchanged_days(
     assert (samples[:, [1, 2, 5]] == 0).all()
     assert (samples[:, [0, 3, 4, 6, 7]] != 0).all()
     assert (samples - pattern).abs().mean() < 0.15
+
+
+def mixed_batches():
+    torch.manual_seed(0)
+    series = torch.arange(1000.0)
+    starts = torch.tensor([0, 100, 400])
+    draw = batches_of_mixed_length(series, starts, lengths=[4, 8, 16], days_per_batch=64)
+    return [draw()[0] for _ in range(50)]
+
+
+def test_batches_of_mixed_length_draw_every_length_asked_for_and_no_other():
+    assert {batch.shape[1] // 2 for batch in mixed_batches()} == {4, 8, 16}
+
+
+def test_batches_of_mixed_length_hold_the_same_number_of_days_each():
+    assert {batch.shape[0] * (batch.shape[1] // 2) for batch in mixed_batches()} == {64}
+
+
+def test_batches_of_mixed_length_draw_unbroken_stretches_of_the_series():
+    for batch in mixed_batches():
+        returns = batch[:, : batch.shape[1] // 2]
+        assert set(returns[:, 0].tolist()) <= {0.0, 100.0, 400.0}
+        assert torch.equal(returns[:, 1:], returns[:, :-1] + 1)
+
+
+def test_batches_of_mixed_length_pass_the_description_through():
+    series = torch.arange(1000.0)
+    starts = torch.tensor([0, 100, 400])
+    owners = torch.tensor([0, 0, 1])
+    descriptions = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    draw = batches_of_mixed_length(series, starts, [4, 8], 64, owners, descriptions)
+    batch, description = draw()
+    from_second_share = batch[:, 0] == 400.0
+    assert description.shape == (batch.shape[0], 2)
+    assert (description[from_second_share] == torch.tensor([3.0, 4.0])).all()
+    assert (description[~from_second_share] == torch.tensor([1.0, 2.0])).all()
 
 
 def described_network():

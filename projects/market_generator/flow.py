@@ -105,6 +105,24 @@ def batches_with_flags(draw_batch):
     return draw
 
 
+def batches_of_mixed_length(
+    series, starts, lengths, days_per_batch, owners=None, descriptions=None
+):
+    drawers = [
+        batches_with_flags(
+            batches_from_series(
+                series, starts, length, days_per_batch // length, owners, descriptions
+            )
+        )
+        for length in lengths
+    ]
+
+    def draw():
+        return drawers[int(torch.randint(len(drawers), (1,)))]()
+
+    return draw
+
+
 def longest_fitting(sizes, room):
     fits = sizes[None, :] <= room[:, None]
     return (sizes[None, :] * fits).amax(dim=1)

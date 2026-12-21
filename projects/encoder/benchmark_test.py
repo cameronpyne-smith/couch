@@ -1,9 +1,10 @@
 import torch
-from transformers import AutoTokenizer
+from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import encode_batch, get_train_and_validation
+from projects.encoder.benchmark import Classifier, encode_batch, get_train_and_validation
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
+encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
 rows = [
     {"sentence": "contains no wit , only labored gags ", "label": 0},
     {"sentence": "a joy ", "label": 1},
@@ -40,3 +41,30 @@ def test_encode_batch_masks_exactly_the_padding_positions():
     input_ids, attention_mask, _ = encode_batch(tokeniser, rows)
     assert (attention_mask == 0).any()
     assert torch.equal(attention_mask == 0, input_ids == tokeniser.pad_token_id)
+
+
+def test_classifier_returns_one_score_per_class_for_each_row():
+    input_ids, attention_mask, _ = encode_batch(tokeniser, rows)
+    with torch.no_grad():
+        logits = Classifier(encoder, 512, 2)(input_ids, attention_mask)
+    assert logits.shape == (3, 2)
+
+
+def test_classifier_scores_a_sentence_the_same_alone_or_padded_in_a_batch():
+    torch.manual_seed(0)
+    classifier = Classifier(encoder, 512, 2)
+    batch_ids, batch_mask, _ = encode_batch(tokeniser, rows)
+    alone_ids, alone_mask, _ = encode_batch(tokeniser, rows[1:2])
+    assert alone_ids.shape[1] < batch_ids.shape[1]
+    with torch.no_grad():
+        batched = classifier(batch_ids, batch_mask)[1]
+        alone = classifier(alone_ids, alone_mask)[0]
+    assert torch.allclose(batched, alone, atol=1e-4)
+
+
+def test_classifier_loss_reaches_the_head_and_the_encoder():
+    classifier = Classifier(encoder, 512, 2)
+    input_ids, attention_mask, labels = encode_batch(tokeniser, rows)
+    torch.nn.functional.cross_entropy(classifier(input_ids, attention_mask), labels).backward()
+    assert classifier.head.weight.grad.abs().sum() > 0
+    assert next(encoder.parameters()).grad.abs().sum() > 0

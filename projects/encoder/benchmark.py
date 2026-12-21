@@ -1,5 +1,6 @@
 import datasets
 import torch
+import torch.nn as nn
 
 def get_train_and_validation(task_name: str = "sst2"):
     sets = datasets.load_dataset("nyu-mll/glue", task_name)
@@ -11,3 +12,12 @@ def encode_batch(tokeniser, rows: list[dict[str, object]]):
     out = tokeniser(sentences, padding=True, truncation=True, return_tensors="pt")
     return out["input_ids"], out["attention_mask"], labels
 
+class Classifier(nn.Module):
+    def __init__(self, encoder, width: int, class_count: int):
+        super().__init__()
+        self.encoder = encoder
+        self.head = nn.Linear(width, class_count)
+
+    def forward(self, input_ids, attention_mask):
+        vectors = self.encoder(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+        return self.head(vectors[:, 0])

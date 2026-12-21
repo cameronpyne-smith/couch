@@ -1,7 +1,7 @@
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import Classifier, encode_batch, get_train_and_validation
+from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
@@ -68,3 +68,12 @@ def test_classifier_loss_reaches_the_head_and_the_encoder():
     torch.nn.functional.cross_entropy(classifier(input_ids, attention_mask), labels).backward()
     assert classifier.head.weight.grad.abs().sum() > 0
     assert next(encoder.parameters()).grad.abs().sum() > 0
+
+
+class AlwaysPositive(torch.nn.Module):
+    def forward(self, input_ids, attention_mask):
+        return torch.tensor([[0.0, 1.0]]).repeat(input_ids.shape[0], 1)
+
+
+def test_accuracy_of_a_model_that_always_answers_positive_is_the_share_of_positive_rows():
+    assert accuracy(AlwaysPositive(), tokeniser, rows, 2, "cpu") == 2 / 3

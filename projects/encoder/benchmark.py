@@ -21,3 +21,16 @@ class Classifier(nn.Module):
     def forward(self, input_ids, attention_mask):
         vectors = self.encoder(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
         return self.head(vectors[:, 0])
+
+def accuracy(model: Classifier, tokeniser, rows, batch_size, device):
+    model.eval()
+    total = 0
+    with torch.no_grad():
+        for chunk in range(0, len(rows), batch_size):
+            input_ids, attention_mask, labels = encode_batch(tokeniser, rows[chunk : chunk + batch_size])
+            input_ids, attention_mask, labels = input_ids.to(device), attention_mask.to(device), labels.to(device)
+            logits = model(input_ids, attention_mask)
+            predictions = logits.argmax(dim=-1)
+            total += (predictions == labels).sum().item()
+    return total / len(rows)
+

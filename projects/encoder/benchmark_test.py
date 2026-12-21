@@ -1,7 +1,9 @@
+import copy
+
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation
+from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation, train_step
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
@@ -77,3 +79,18 @@ class AlwaysPositive(torch.nn.Module):
 
 def test_accuracy_of_a_model_that_always_answers_positive_is_the_share_of_positive_rows():
     assert accuracy(AlwaysPositive(), tokeniser, rows, 2, "cpu") == 2 / 3
+
+
+def test_train_step_repeated_on_the_same_rows_lowers_the_loss_and_moves_head_and_encoder():
+    torch.manual_seed(0)
+    classifier = Classifier(copy.deepcopy(encoder), 512, 2)
+    head_before = classifier.head.weight.clone()
+    encoder_before = next(classifier.encoder.parameters()).clone()
+    optimiser = torch.optim.AdamW(classifier.parameters(), lr=1e-4)
+    losses = [train_step(classifier, tokeniser, rows, optimiser, "cpu") for _ in range(8)]
+    assert isinstance(losses[0], float)
+    assert losses[-1] < losses[0] / 2
+    assert not torch.equal(classifier.head.weight, head_before)
+    assert not torch.equal(next(classifier.encoder.parameters()), encoder_before)
+    assert classifier.training
+

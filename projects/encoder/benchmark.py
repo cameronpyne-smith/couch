@@ -34,3 +34,13 @@ def accuracy(model: Classifier, tokeniser, rows, batch_size, device):
             total += (predictions == labels).sum().item()
     return total / len(rows)
 
+def train_step(model, tokeniser, rows, optimiser, device="cuda"):
+    model.train()
+    input_ids, attention_mask, labels = encode_batch(tokeniser, rows)
+    input_ids, attention_mask, labels = input_ids.to(device), attention_mask.to(device), labels.to(device)
+    logits = model(input_ids, attention_mask)
+    loss = torch.nn.functional.cross_entropy(logits, labels)
+    optimiser.zero_grad()
+    loss.backward()
+    optimiser.step()
+    return loss.item()

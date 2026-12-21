@@ -3,7 +3,7 @@ import copy
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation, train_step
+from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation, train_pass, train_step
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
@@ -93,4 +93,28 @@ def test_train_step_repeated_on_the_same_rows_lowers_the_loss_and_moves_head_and
     assert not torch.equal(classifier.head.weight, head_before)
     assert not torch.equal(next(classifier.encoder.parameters()), encoder_before)
     assert classifier.training
+
+
+def test_train_pass_trains_on_every_row_once_in_an_order_set_by_the_seed(monkeypatch):
+    numbered = [{"sentence": str(i), "label": 0} for i in range(7)]
+    batches = []
+
+    def record(model, tokeniser, batch, optimiser, device):
+        batches.append([row["sentence"] for row in batch])
+        return float(len(batches))
+
+    monkeypatch.setattr("projects.encoder.benchmark.train_step", record)
+    mean = train_pass(None, None, numbered, None, 3, "cpu", 0)
+    first = [name for batch in batches for name in batch]
+    assert [len(batch) for batch in batches] == [3, 3, 1]
+    assert sorted(first) == [str(i) for i in range(7)]
+    assert first != [str(i) for i in range(7)]
+    assert mean == 2.0
+    assert [row["sentence"] for row in numbered] == [str(i) for i in range(7)]
+    batches.clear()
+    train_pass(None, None, numbered, None, 3, "cpu", 0)
+    assert [name for batch in batches for name in batch] == first
+    batches.clear()
+    train_pass(None, None, numbered, None, 3, "cpu", 1)
+    assert [name for batch in batches for name in batch] != first
 

@@ -1,6 +1,7 @@
 import datasets
 import torch
 import torch.nn as nn
+import random
 
 def get_train_and_validation(task_name: str = "sst2"):
     sets = datasets.load_dataset("nyu-mll/glue", task_name)
@@ -44,3 +45,14 @@ def train_step(model, tokeniser, rows, optimiser, device="cuda"):
     loss.backward()
     optimiser.step()
     return loss.item()
+
+def train_pass(model, tokeniser, rows, optimiser, batch_size, device, seed):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    losses = []
+    for chunk in range(0, len(order), batch_size):
+        batch = [rows[i] for i in order[chunk : chunk + batch_size]]
+        loss = train_step(model, tokeniser, batch, optimiser, device)
+        losses.append(loss)
+    mean = sum(losses) / len(losses)
+    return mean

@@ -3,6 +3,8 @@ import torch
 import torch.nn as nn
 import random
 
+from transformers import AutoModel, AutoTokenizer
+
 def get_train_and_validation(task_name: str = "sst2"):
     sets = datasets.load_dataset("nyu-mll/glue", task_name)
     return sets["train"], sets["validation"]
@@ -56,3 +58,23 @@ def train_pass(model, tokeniser, rows, optimiser, batch_size, device, seed):
         losses.append(loss)
     mean = sum(losses) / len(losses)
     return mean
+
+def fine_tune(model_name, task_name, passes, batch_size, learning_rate, seed, device="cuda"):
+    torch.manual_seed(seed)
+    tokeniser = AutoTokenizer.from_pretrained(model_name)
+    encoder = AutoModel.from_pretrained(model_name)
+    model = Classifier(encoder, encoder.config.hidden_size, 2).to(device)
+    train, validation = get_train_and_validation(task_name)
+    train = train.to_list()
+    validation = validation.to_list()
+    optimiser = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
+    accuracies = []
+    for pass_number in range(passes):
+        loss = train_pass(model, tokeniser, train, optimiser, batch_size, device, seed + pass_number)
+        score = accuracy(model, tokeniser, validation, batch_size, device)
+        print(f"pass {pass_number + 1}: loss {loss:.3f} nats, accuracy {score:.3f}")
+        accuracies.append(score)
+    return accuracies
+
+if __name__ == "__main__":
+    fine_tune("jhu-clsp/ettin-encoder-68m", "sst2", 3, 32, 3e-5, 0, "cuda")

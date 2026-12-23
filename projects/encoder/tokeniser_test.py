@@ -1,7 +1,7 @@
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from projects.encoder.tokeniser import SPECIAL_TOKENS, article_texts, learn_vocabulary
+from projects.encoder.tokeniser import SPECIAL_TOKENS, article_texts, learn_vocabulary, sample_texts
 
 TEXTS = ["the cat sat on the mat .", "the cat ate the hat .", "a cat and a hat and a mat ."] * 20
 
@@ -32,3 +32,12 @@ def test_a_smaller_vocabulary_splits_the_same_text_into_more_pieces():
 def test_article_texts_yields_the_text_column_in_order(tmp_path):
     pq.write_table(pa.Table.from_pylist([{"id": "1", "text": "one"}, {"id": "2", "text": "two"}]), tmp_path / "in.parquet")
     assert list(article_texts(tmp_path / "in.parquet")) == ["one", "two"]
+
+
+def test_sample_texts_counts_across_files_so_spacing_stays_even_where_files_join(tmp_path):
+    paths = []
+    for number, texts in enumerate([["a0", "a1", "a2"], ["b3"], ["c4", "c5", "c6"]]):
+        paths.append(tmp_path / f"{number}.parquet")
+        pq.write_table(pa.Table.from_pylist([{"text": text} for text in texts]), paths[-1])
+    assert list(sample_texts(paths, 2)) == ["a0", "a2", "c4", "c6"]
+    assert list(sample_texts(paths, 1)) == ["a0", "a1", "a2", "b3", "c4", "c5", "c6"]

@@ -1,3 +1,4 @@
+import itertools
 import sys
 
 import pyarrow.parquet as pq
@@ -8,6 +9,12 @@ SPECIAL_TOKENS = ["[PAD]", "[CLS]", "[SEP]", "[MASK]"]
 def article_texts(path):
     for batch in pq.ParquetFile(path).iter_batches(batch_size=2000, columns=["text"]):
         for text in batch.column("text").to_pylist():
+            yield text
+
+def sample_texts(paths, every):
+    texts = itertools.chain.from_iterable(article_texts(path) for path in paths)
+    for position, text in enumerate(texts):
+        if position % every == 0:
             yield text
 
 def learn_vocabulary(texts, vocabulary_size, special_tokens=SPECIAL_TOKENS) -> Tokenizer:

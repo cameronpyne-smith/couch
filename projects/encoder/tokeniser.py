@@ -2,7 +2,7 @@ import itertools
 import sys
 
 import pyarrow.parquet as pq
-from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+from tokenizers import Tokenizer, decoders, models, normalizers, pre_tokenizers, processors, trainers
 
 SPECIAL_TOKENS = ["[PAD]", "[CLS]", "[SEP]", "[MASK]"]
 
@@ -19,10 +19,16 @@ def sample_texts(paths, every):
 
 def learn_vocabulary(texts, vocabulary_size, special_tokens=SPECIAL_TOKENS) -> Tokenizer:
     tokeniser = Tokenizer(models.BPE())
+    tokeniser.normalizer = normalizers.NFC()
     tokeniser.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     tokeniser.decoder = decoders.ByteLevel()
     trainer = trainers.BpeTrainer(vocab_size=vocabulary_size, special_tokens=special_tokens, initial_alphabet=pre_tokenizers.ByteLevel.alphabet(), show_progress=False)
     tokeniser.train_from_iterator(texts, trainer)
+    tokeniser.post_processor = processors.TemplateProcessing(
+        single="[CLS] $A [SEP]",
+        pair="[CLS] $A [SEP] $B [SEP]",
+        special_tokens=[(token, tokeniser.token_to_id(token)) for token in ("[CLS]", "[SEP]")],
+    )
     return tokeniser
 
 if __name__ == "__main__":

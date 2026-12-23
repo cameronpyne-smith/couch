@@ -20,7 +20,7 @@ def test_vocabulary_holds_every_byte_so_unseen_text_still_encodes_and_decodes_ba
 
 def test_a_frequent_word_becomes_one_piece_and_its_form_after_a_space_is_a_different_piece():
     tokeniser = learn_vocabulary(TEXTS, 300)
-    assert tokeniser.encode("the cat").tokens == ["the", "Ġcat"]
+    assert tokeniser.encode("the cat", add_special_tokens=False).tokens == ["the", "Ġcat"]
     assert tokeniser.token_to_id("cat") != tokeniser.token_to_id("Ġcat")
 
 
@@ -41,3 +41,19 @@ def test_sample_texts_counts_across_files_so_spacing_stays_even_where_files_join
         pq.write_table(pa.Table.from_pylist([{"text": text} for text in texts]), paths[-1])
     assert list(sample_texts(paths, 2)) == ["a0", "a2", "c4", "c6"]
     assert list(sample_texts(paths, 1)) == ["a0", "a1", "a2", "b3", "c4", "c5", "c6"]
+
+
+def test_a_single_text_is_wrapped_in_cls_and_sep():
+    tokeniser = learn_vocabulary(TEXTS, 300)
+    assert tokeniser.encode("the cat").tokens == ["[CLS]", "the", "Ġcat", "[SEP]"]
+
+
+def test_a_pair_has_two_separators_with_the_second_text_between_them():
+    tokeniser = learn_vocabulary(TEXTS, 300)
+    assert tokeniser.encode("the cat", "the hat").tokens == ["[CLS]", "the", "Ġcat", "[SEP]", "the", "Ġhat", "[SEP]"]
+
+
+def test_an_accent_typed_as_two_code_points_gives_the_same_ids_as_one():
+    tokeniser = learn_vocabulary(TEXTS, 300)
+    assert "caf\u00e9" != "cafe\u0301"
+    assert tokeniser.encode("caf\u00e9").ids == tokeniser.encode("cafe\u0301").ids

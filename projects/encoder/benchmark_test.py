@@ -1,9 +1,10 @@
 import copy
 
+import pytest
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation, train_pass, train_step
+from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation, learning_rate_multiplier, train_pass, train_step
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
@@ -118,3 +119,28 @@ def test_train_pass_trains_on_every_row_once_in_an_order_set_by_the_seed(monkeyp
     train_pass(None, None, numbered, None, 3, "cpu", 1)
     assert [name for batch in batches for name in batch] != first
 
+
+def test_learning_rate_multiplier_rises_in_a_line_through_warm_up_then_falls_in_a_line_to_zero():
+    assert learning_rate_multiplier(0, 6315, 378) == 0.0
+    assert learning_rate_multiplier(189, 6315, 378) == 0.5
+    assert learning_rate_multiplier(378, 6315, 378) == 1.0
+    assert learning_rate_multiplier(3346, 6315, 378) == pytest.approx(0.5, abs=1e-3)
+    assert learning_rate_multiplier(6315, 6315, 378) == 0.0
+
+
+def test_train_pass_moves_the_learning_rate_once_per_batch(monkeypatch):
+    numbered = [{"sentence": str(i), "label": 0} for i in range(7)]
+    optimiser = torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1))], lr=1.0)
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, lr_lambda=lambda step: learning_rate_multiplier(step, 6, 2))
+    rates = []
+
+    def record(model, tokeniser, batch, optimiser, device):
+        rates.append(optimiser.param_groups[0]["lr"])
+        optimiser.step()
+        return 0.0
+
+    monkeypatch.setattr("projects.encoder.benchmark.train_step", record)
+    train_pass(None, None, numbered, optimiser, 3, "cpu", 0, scheduler)
+    train_pass(None, None, numbered, optimiser, 3, "cpu", 1, scheduler)
+    assert rates == [0.0, 0.5, 1.0, 0.75, 0.5, 0.25]
+    assert optimiser.param_groups[0]["lr"] == 0.0

@@ -1,8 +1,10 @@
 import datasets
+import math
 import torch
 import torch.nn as nn
 import random
 
+from torch.optim.lr_scheduler import LambdaLR
 from transformers import AutoModel, AutoTokenizer
 
 def get_train_and_validation(task_name: str = "sst2"):
@@ -48,13 +50,15 @@ def train_step(model, tokeniser, rows, optimiser, device="cuda"):
     optimiser.step()
     return loss.item()
 
-def train_pass(model, tokeniser, rows, optimiser, batch_size, device, seed):
+def train_pass(model, tokeniser, rows, optimiser, batch_size, device, seed, scheduler=None):
     order = list(range(len(rows)))
     random.Random(seed).shuffle(order)
     losses = []
     for chunk in range(0, len(order), batch_size):
         batch = [rows[i] for i in order[chunk : chunk + batch_size]]
         loss = train_step(model, tokeniser, batch, optimiser, device)
+        if scheduler is not None:
+            scheduler.step()
         losses.append(loss)
     mean = sum(losses) / len(losses)
     return mean
@@ -68,13 +72,21 @@ def fine_tune(model_name, task_name, passes, batch_size, learning_rate, seed, de
     train = train.to_list()
     validation = validation.to_list()
     optimiser = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
+    total_steps = passes * math.ceil(len(train) / batch_size)
+    warm_up_steps = int(0.06 * total_steps)
+    scheduler = LambdaLR(optimiser, lr_lambda=lambda step: learning_rate_multiplier(step, total_steps, warm_up_steps))
     accuracies = []
     for pass_number in range(passes):
-        loss = train_pass(model, tokeniser, train, optimiser, batch_size, device, seed + pass_number)
+        loss = train_pass(model, tokeniser, train, optimiser, batch_size, device, seed + pass_number, scheduler)
         score = accuracy(model, tokeniser, validation, batch_size, device)
         print(f"pass {pass_number + 1}: loss {loss:.3f} nats, accuracy {score:.3f}")
         accuracies.append(score)
     return accuracies
+
+def learning_rate_multiplier(step, total_steps, warm_up_steps) -> float:
+    if step < warm_up_steps:
+        return step / warm_up_steps
+    return (total_steps - step) / (total_steps - warm_up_steps)
 
 if __name__ == "__main__":
     fine_tune("jhu-clsp/ettin-encoder-68m", "sst2", 3, 32, 3e-5, 0, "cuda")

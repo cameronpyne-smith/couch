@@ -37,7 +37,7 @@ class Classifier(nn.Module):
 def accuracy(model: Classifier, encode, rows, batch_size, device):
     model.eval()
     total = 0
-    with torch.no_grad():
+    with torch.no_grad(), torch.autocast(device, dtype=torch.bfloat16, enabled=(device == "cuda")):
         for chunk in range(0, len(rows), batch_size):
             input_ids, attention_mask, labels = encode(rows[chunk : chunk + batch_size])
             input_ids, attention_mask, labels = input_ids.to(device), attention_mask.to(device), labels.to(device)
@@ -50,8 +50,9 @@ def train_step(model, encode, rows, optimiser, device="cuda"):
     model.train()
     input_ids, attention_mask, labels = encode(rows)
     input_ids, attention_mask, labels = input_ids.to(device), attention_mask.to(device), labels.to(device)
-    logits = model(input_ids, attention_mask)
-    loss = torch.nn.functional.cross_entropy(logits, labels)
+    with torch.autocast(device, dtype=torch.bfloat16, enabled=(device == "cuda")):
+        logits = model(input_ids, attention_mask)
+        loss = torch.nn.functional.cross_entropy(logits, labels)
     optimiser.zero_grad()
     loss.backward()
     optimiser.step()

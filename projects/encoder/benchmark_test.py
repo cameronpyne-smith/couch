@@ -1,10 +1,11 @@
+import datasets
 import copy
 
 import pytest
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import Classifier, accuracy, encode_batch, get_train_and_validation, learning_rate_multiplier, train_pass, train_step
+from projects.encoder.benchmark import TASKS, Classifier, accuracy, encode_batch, get_train_and_validation, learning_rate_multiplier, train_pass, train_step
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
@@ -144,3 +145,33 @@ def test_train_pass_moves_the_learning_rate_once_per_batch(monkeypatch):
     train_pass(None, None, numbered, optimiser, 3, "cpu", 1, scheduler)
     assert rates == [0.0, 0.5, 1.0, 0.75, 0.5, 0.25]
     assert optimiser.param_groups[0]["lr"] == 0.0
+
+
+@pytest.mark.parametrize("task_name", ["sst2", "qnli", "mnli"])
+def test_task_settings_match_the_columns_split_and_classes_of_the_dataset(task_name):
+    settings = TASKS[task_name]
+    sets = datasets.load_dataset("nyu-mll/glue", task_name)
+    rows = sets[settings["validation"]]
+    assert all(column in rows.column_names for column in settings["columns"])
+    assert rows.features["label"].num_classes == settings["class_count"]
+    assert set(rows["label"]) == set(range(settings["class_count"]))
+
+
+def test_encode_batch_joins_two_columns_into_one_sequence_with_a_separator_between_and_after():
+    rows = [{"question": "what is it ?", "sentence": "it is a cat .", "label": 1}, {"question": "who ?", "sentence": "nobody .", "label": 0}]
+    input_ids, attention_mask, labels = encode_batch(tokeniser, rows, ("question", "sentence"))
+    alone = tokeniser("what is it ?")["input_ids"]
+    first = input_ids[0].tolist()
+    assert first[: len(alone)] == alone
+    assert first.count(tokeniser.sep_token_id) == 2
+    assert first[-1] == tokeniser.sep_token_id
+    assert input_ids.shape == attention_mask.shape
+    assert labels.tolist() == [1, 0]
+
+
+def test_encode_batch_cuts_a_long_pair_to_256_tokens_and_keeps_the_short_text_whole():
+    rows = [{"question": "what is it ?", "sentence": "cat " * 600, "label": 0}]
+    input_ids, _, _ = encode_batch(tokeniser, rows, ("question", "sentence"))
+    alone = tokeniser("what is it ?")["input_ids"]
+    assert input_ids.shape == (1, 256)
+    assert input_ids[0].tolist()[: len(alone)] == alone

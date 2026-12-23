@@ -7,14 +7,20 @@ import random
 from torch.optim.lr_scheduler import LambdaLR
 from transformers import AutoModel, AutoTokenizer
 
+TASKS = {
+    "sst2": {"columns": ("sentence",), "validation": "validation", "class_count": 2},
+    "qnli": {"columns": ("question", "sentence"), "validation": "validation", "class_count": 2},
+    "mnli": {"columns": ("premise", "hypothesis"), "validation": "validation_matched", "class_count": 3},
+}
+
 def get_train_and_validation(task_name: str = "sst2"):
     sets = datasets.load_dataset("nyu-mll/glue", task_name)
     return sets["train"], sets["validation"]
 
-def encode_batch(tokeniser, rows: list[dict[str, object]]):
-    sentences = [row["sentence"] for row in rows]
+def encode_batch(tokeniser, rows: list[dict[str, object]], columns=("sentence",)):
+    texts = [[row[column] for row in rows] for column in columns]
     labels = torch.tensor([row["label"] for row in rows])
-    out = tokeniser(sentences, padding=True, truncation=True, return_tensors="pt")
+    out = tokeniser(*texts, padding=True, truncation=True, max_length=256, return_tensors="pt")
     return out["input_ids"], out["attention_mask"], labels
 
 class Classifier(nn.Module):

@@ -1,0 +1,34 @@
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from projects.encoder.tokeniser import SPECIAL_TOKENS, article_texts, learn_vocabulary
+
+TEXTS = ["the cat sat on the mat .", "the cat ate the hat .", "a cat and a hat and a mat ."] * 20
+
+
+def test_special_tokens_take_the_lowest_ids_in_order():
+    tokeniser = learn_vocabulary(TEXTS, 300)
+    assert [tokeniser.token_to_id(token) for token in SPECIAL_TOKENS] == [0, 1, 2, 3]
+
+
+def test_vocabulary_holds_every_byte_so_unseen_text_still_encodes_and_decodes_back():
+    tokeniser = learn_vocabulary(TEXTS, 300)
+    assert 4 + 256 < tokeniser.get_vocab_size() <= 300
+    text = "Zürich costs £5, naïve café 東京!"
+    assert tokeniser.decode(tokeniser.encode(text).ids) == text
+
+
+def test_a_frequent_word_becomes_one_piece_and_its_form_after_a_space_is_a_different_piece():
+    tokeniser = learn_vocabulary(TEXTS, 300)
+    assert tokeniser.encode("the cat").tokens == ["the", "Ġcat"]
+    assert tokeniser.token_to_id("cat") != tokeniser.token_to_id("Ġcat")
+
+
+def test_a_smaller_vocabulary_splits_the_same_text_into_more_pieces():
+    small, large = learn_vocabulary(TEXTS, 264), learn_vocabulary(TEXTS, 300)
+    assert len(small.encode(TEXTS[0]).ids) > len(large.encode(TEXTS[0]).ids)
+
+
+def test_article_texts_yields_the_text_column_in_order(tmp_path):
+    pq.write_table(pa.Table.from_pylist([{"id": "1", "text": "one"}, {"id": "2", "text": "two"}]), tmp_path / "in.parquet")
+    assert list(article_texts(tmp_path / "in.parquet")) == ["one", "two"]

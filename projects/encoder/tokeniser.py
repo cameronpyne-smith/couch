@@ -1,4 +1,3 @@
-import itertools
 import sys
 
 import pyarrow.parquet as pq
@@ -11,11 +10,19 @@ def article_texts(path):
         for text in batch.column("text").to_pylist():
             yield text
 
-def sample_texts(paths, every):
-    texts = itertools.chain.from_iterable(article_texts(path) for path in paths)
-    for position, text in enumerate(texts):
-        if position % every == 0:
-            yield text
+def sample_texts(paths, every, every_group=1):
+    group_number = 0
+    position = 0
+    for path in paths:
+        file = pq.ParquetFile(path)
+        for group in range(file.metadata.num_row_groups):
+            group_number += 1
+            if (group_number - 1) % every_group != 0:
+                continue
+            for text in file.read_row_group(group, columns=["text"]).column("text").to_pylist():
+                if position % every == 0:
+                    yield text
+                position += 1
 
 def learn_vocabulary(texts, vocabulary_size, special_tokens=SPECIAL_TOKENS) -> Tokenizer:
     tokeniser = Tokenizer(models.BPE())
@@ -32,5 +39,6 @@ def learn_vocabulary(texts, vocabulary_size, special_tokens=SPECIAL_TOKENS) -> T
     return tokeniser
 
 if __name__ == "__main__":
-    tokeniser = learn_vocabulary(article_texts(sys.argv[1]), int(sys.argv[2]))
-    tokeniser.save(sys.argv[3])
+    output, vocabulary_size, every_group, every = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+    tokeniser = learn_vocabulary(sample_texts(sys.argv[5:], every, every_group), vocabulary_size)
+    tokeniser.save(output)

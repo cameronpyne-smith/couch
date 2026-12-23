@@ -57,3 +57,11 @@ def test_an_accent_typed_as_two_code_points_gives_the_same_ids_as_one():
     tokeniser = learn_vocabulary(TEXTS, 300)
     assert "caf\u00e9" != "cafe\u0301"
     assert tokeniser.encode("caf\u00e9").ids == tokeniser.encode("cafe\u0301").ids
+
+
+def test_sample_texts_can_skip_whole_row_groups_so_most_of_a_file_is_never_read(tmp_path):
+    first, second = tmp_path / "0.parquet", tmp_path / "1.parquet"
+    pq.write_table(pa.Table.from_pylist([{"text": text} for text in ["a0", "a1", "a2", "a3", "a4", "a5"]]), first, row_group_size=2)
+    pq.write_table(pa.Table.from_pylist([{"text": text} for text in ["b0", "b1", "b2", "b3"]]), second, row_group_size=2)
+    assert list(sample_texts([first, second], 1, every_group=2)) == ["a0", "a1", "a4", "a5", "b2", "b3"]
+    assert list(sample_texts([first, second], 2, every_group=2)) == ["a0", "a4", "b2"]

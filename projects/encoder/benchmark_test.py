@@ -9,6 +9,12 @@ from projects.encoder.benchmark import TASKS, Classifier, accuracy, encode_batch
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
+
+
+def encode(rows):
+    return encode_batch(tokeniser, rows)
+
+
 rows = [
     {"sentence": "contains no wit , only labored gags ", "label": 0},
     {"sentence": "a joy ", "label": 1},
@@ -80,7 +86,7 @@ class AlwaysPositive(torch.nn.Module):
 
 
 def test_accuracy_of_a_model_that_always_answers_positive_is_the_share_of_positive_rows():
-    assert accuracy(AlwaysPositive(), tokeniser, rows, 2, "cpu") == 2 / 3
+    assert accuracy(AlwaysPositive(), encode, rows, 2, "cpu") == 2 / 3
 
 
 def test_train_step_repeated_on_the_same_rows_lowers_the_loss_and_moves_head_and_encoder():
@@ -89,7 +95,7 @@ def test_train_step_repeated_on_the_same_rows_lowers_the_loss_and_moves_head_and
     head_before = classifier.head.weight.clone()
     encoder_before = next(classifier.encoder.parameters()).clone()
     optimiser = torch.optim.AdamW(classifier.parameters(), lr=1e-4)
-    losses = [train_step(classifier, tokeniser, rows, optimiser, "cpu") for _ in range(8)]
+    losses = [train_step(classifier, encode, rows, optimiser, "cpu") for _ in range(8)]
     assert isinstance(losses[0], float)
     assert losses[-1] < losses[0] / 2
     assert not torch.equal(classifier.head.weight, head_before)
@@ -101,7 +107,7 @@ def test_train_pass_trains_on_every_row_once_in_an_order_set_by_the_seed(monkeyp
     numbered = [{"sentence": str(i), "label": 0} for i in range(7)]
     batches = []
 
-    def record(model, tokeniser, batch, optimiser, device):
+    def record(model, encode, batch, optimiser, device):
         batches.append([row["sentence"] for row in batch])
         return float(len(batches))
 
@@ -135,7 +141,7 @@ def test_train_pass_moves_the_learning_rate_once_per_batch(monkeypatch):
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, lr_lambda=lambda step: learning_rate_multiplier(step, 6, 2))
     rates = []
 
-    def record(model, tokeniser, batch, optimiser, device):
+    def record(model, encode, batch, optimiser, device):
         rates.append(optimiser.param_groups[0]["lr"])
         optimiser.step()
         return 0.0
@@ -175,3 +181,23 @@ def test_encode_batch_cuts_a_long_pair_to_256_tokens_and_keeps_the_short_text_wh
     alone = tokeniser("what is it ?")["input_ids"]
     assert input_ids.shape == (1, 256)
     assert input_ids[0].tolist()[: len(alone)] == alone
+
+
+def test_get_train_and_validation_reads_the_matched_validation_split_for_mnli():
+    _, validation = get_train_and_validation("mnli")
+    assert len(validation) == 9815
+
+
+def test_train_step_and_accuracy_work_on_a_pair_task_with_three_classes():
+    rows = [
+        {"premise": "a man is eating .", "hypothesis": "a person eats .", "label": 0},
+        {"premise": "a man is eating .", "hypothesis": "he is hungry .", "label": 1},
+        {"premise": "a man is eating .", "hypothesis": "nobody eats .", "label": 2},
+    ]
+    torch.manual_seed(0)
+    classifier = Classifier(copy.deepcopy(encoder), 512, 3)
+    optimiser = torch.optim.AdamW(classifier.parameters(), lr=1e-4)
+    pairs = lambda batch: encode_batch(tokeniser, batch, ("premise", "hypothesis"))
+    losses = [train_step(classifier, pairs, rows, optimiser, "cpu") for _ in range(25)]
+    assert losses[-1] < losses[0]
+    assert accuracy(classifier, pairs, rows, 2, "cpu") == 1.0

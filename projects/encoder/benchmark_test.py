@@ -5,7 +5,7 @@ import pytest
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from projects.encoder.benchmark import TASKS, Classifier, accuracy, encode_batch, get_train_and_validation, learning_rate_multiplier, train_pass, train_step
+from projects.encoder.benchmark import TASKS, Classifier, accuracy, encode_batch, get_train_and_validation, learning_rate_multiplier, train_pass, train_step, working_score
 
 tokeniser = AutoTokenizer.from_pretrained("jhu-clsp/ettin-encoder-68m")
 encoder = AutoModel.from_pretrained("jhu-clsp/ettin-encoder-68m").eval()
@@ -201,3 +201,16 @@ def test_train_step_and_accuracy_work_on_a_pair_task_with_three_classes():
     losses = [train_step(classifier, pairs, rows, optimiser, "cpu") for _ in range(25)]
     assert losses[-1] < losses[0]
     assert accuracy(classifier, pairs, rows, 2, "cpu") == 1.0
+
+
+def test_working_score_is_the_mean_of_the_last_pass_accuracy_of_every_task(monkeypatch):
+    calls = []
+
+    def fake(model_name, task_name, passes, batch_size, learning_rate, seed, device):
+        calls.append((model_name, task_name, passes, batch_size, learning_rate, seed, device))
+        return {"sst2": [0.5, 0.9], "qnli": [0.9, 0.6], "mnli": [0.1, 0.3]}[task_name]
+
+    monkeypatch.setattr("projects.encoder.benchmark.fine_tune", fake)
+    scores = working_score("some-model", passes=2, seed=7, device="cpu")
+    assert scores == {"sst2": 0.9, "qnli": 0.6, "mnli": 0.3, "mean": pytest.approx(0.6)}
+    assert calls == [("some-model", task, 2, 32, 3e-5, 7, "cpu") for task in ("sst2", "qnli", "mnli")]

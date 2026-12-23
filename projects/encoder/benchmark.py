@@ -3,6 +3,7 @@ import math
 import torch
 import torch.nn as nn
 import random
+import sys
 
 from torch.optim.lr_scheduler import LambdaLR
 from transformers import AutoModel, AutoTokenizer
@@ -96,5 +97,13 @@ def learning_rate_multiplier(step, total_steps, warm_up_steps) -> float:
         return step / warm_up_steps
     return (total_steps - step) / (total_steps - warm_up_steps)
 
+def working_score(model_name, passes=3, batch_size=32, learning_rate=3e-5, seed=0, device="cuda"):
+    scores = {}
+    for task_name in TASKS:
+        scores[task_name] = fine_tune(model_name, task_name, passes, batch_size, learning_rate, seed, device)[-1]
+        print(f"{task_name}: {scores[task_name]:.3f}")
+    scores["mean"] = sum(scores[task_name] for task_name in TASKS) / len(TASKS)
+    return scores
+
 if __name__ == "__main__":
-    fine_tune("jhu-clsp/ettin-encoder-68m", "sst2", 3, 32, 3e-5, 0, "cuda")
+    print(working_score(sys.argv[1] if len(sys.argv) > 1 else "jhu-clsp/ettin-encoder-68m"))

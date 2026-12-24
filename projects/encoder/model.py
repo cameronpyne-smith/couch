@@ -15,6 +15,7 @@ class EncoderConfig:
     heads: int = 8
     inner_width: int = 768
     max_length: int = 512
+    rotary_theta: float = 160_000.0
 
 
 class Norm(nn.Module):
@@ -27,6 +28,18 @@ class Norm(nn.Module):
         mean = x.mean(dim=-1, keepdim=True)
         variance = x.var(dim=-1, keepdim=True, unbiased=False)
         return (x - mean) / torch.sqrt(variance + self.eps) * self.gain
+
+
+def rotary_angles(length, head_width, theta=160_000.0, device=None):
+    pairs = head_width // 2
+    speeds = 1.0 / theta ** (torch.arange(pairs, device=device) / pairs)
+    return torch.outer(torch.arange(length, device=device).float(), speeds)
+
+
+def rotate(x: torch.Tensor, angles: torch.Tensor) -> torch.Tensor:
+    first, second = x.chunk(2, dim=-1)
+    cos, sin = angles.cos(), angles.sin()
+    return torch.cat([first * cos - second * sin, first * sin + second * cos], dim=-1)
 
 
 def masked_attention(query, key, value, keep):
@@ -44,13 +57,15 @@ class SelfAttention(nn.Module):
         super().__init__()
         assert config.width % config.heads == 0, "width must divide evenly by heads"
         self.heads = config.heads
+        self.rotary_theta = config.rotary_theta
         self.qkv_projection = Linear(config.width, 3 * config.width, bias=False)
         self.output_projection = Linear(config.width, config.width, bias=False)
 
     def forward(self, x: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
         B, T, C = x.shape
         query, key, value = (part.view(B, T, self.heads, C // self.heads).transpose(1, 2) for part in self.qkv_projection(x).split(C, dim=-1))
-        out = masked_attention(query, key, value, keep)
+        angles = rotary_angles(T, C // self.heads, self.rotary_theta, x.device)
+        out = masked_attention(rotate(query, angles), rotate(key, angles), value, keep)
         return self.output_projection(out.transpose(1, 2).contiguous().view(B, T, C))
 
 
@@ -86,13 +101,12 @@ class Encoder(nn.Module):
     def __init__(self, config: EncoderConfig):
         super().__init__()
         self.token_embedding = Embedding(config.vocabulary_size, config.width)
-        self.position_embedding = Embedding(config.max_length, config.width)
         self.embedding_norm = Norm(config.width)
         self.blocks = nn.ModuleList([EncoderBlock(config, first=(number == 0)) for number in range(config.layers)])
         self.final_norm = Norm(config.width)
 
     def forward(self, ids: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
-        x = self.embedding_norm(self.token_embedding(ids) + self.position_embedding(torch.arange(ids.shape[1], device=ids.device)))
+        x = self.embedding_norm(self.token_embedding(ids))
         for block in self.blocks:
             x = block(x, keep)
         return self.final_norm(x)

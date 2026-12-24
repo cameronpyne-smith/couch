@@ -4,7 +4,8 @@ import torch.nn.functional as F
 
 from model import GELU
 
-from projects.encoder.model import Encoder, EncoderConfig, FeedForward, Norm, exact_gelu
+import projects.encoder.model as encoder_model
+from projects.encoder.model import Encoder, EncoderConfig, FeedForward, Norm, exact_gelu, rotary_angles, rotate
 
 TINY = EncoderConfig(vocabulary_size=100, width=32, layers=2, heads=4, inner_width=48, max_length=16)
 
@@ -38,7 +39,7 @@ def test_ignoring_keep_would_change_the_vectors_so_the_padding_test_can_fail():
 
 def test_the_full_size_encoder_has_the_weights_counted_by_hand():
     width, inner = 512, 768
-    embeddings = 50368 * width + 512 * width
+    embeddings = 50368 * width
     attention = width * 3 * width + width * width
     feed_forward = width * 2 * inner + inner * width
     block = attention + feed_forward + 2 * width
@@ -46,7 +47,7 @@ def test_the_full_size_encoder_has_the_weights_counted_by_hand():
     missing_first_attention_norm = width
     assert block == 2_229_248
     counted = sum(weights.numel() for weights in Encoder(EncoderConfig()).parameters())
-    assert counted == embeddings + embedding_norm + 19 * block - missing_first_attention_norm + final_norm == 68_406_784
+    assert counted == embeddings + embedding_norm + 19 * block - missing_first_attention_norm + final_norm == 68_144_640
 
 
 def test_no_weight_in_the_model_is_a_bias():
@@ -74,3 +75,47 @@ def test_exact_gelu_matches_the_library_and_differs_slightly_from_the_tanh_form(
     assert torch.allclose(exact_gelu(x), F.gelu(x), atol=1e-6)
     difference = (exact_gelu(x) - GELU()(x)).abs().max()
     assert 1e-5 < difference < 1e-2
+
+
+def test_angles_are_zero_at_position_zero_and_the_first_pair_turns_one_radian_per_position():
+    angles = rotary_angles(10, 64)
+    assert angles.shape == (10, 32)
+    assert torch.equal(angles[0], torch.zeros(32))
+    assert torch.allclose(angles[:, 0], torch.arange(10).float())
+    assert torch.allclose(angles[1, 16], torch.tensor(1 / 160_000**0.5))
+    assert torch.allclose(angles[6], 2 * angles[3])
+
+
+def test_rotation_leaves_position_zero_alone_and_keeps_every_length():
+    torch.manual_seed(0)
+    x = torch.randn(2, 4, 10, 64)
+    turned = rotate(x, rotary_angles(10, 64))
+    assert torch.equal(turned[:, :, 0], x[:, :, 0])
+    assert not torch.allclose(turned[:, :, 1], x[:, :, 1])
+    assert torch.allclose(turned.norm(dim=-1), x.norm(dim=-1), atol=1e-5)
+
+
+def test_the_score_between_two_rotated_vectors_depends_only_on_the_gap_between_their_positions():
+    torch.manual_seed(0)
+    query, key = torch.randn(64), torch.randn(64)
+    angles = rotary_angles(20, 64, theta=100.0)
+    score = lambda query_position, key_position: rotate(query, angles[query_position]) @ rotate(key, angles[key_position])
+    assert torch.allclose(score(3, 7), score(10, 14), atol=1e-5)
+    assert not torch.allclose(score(3, 7), score(3, 8), atol=1e-3)
+    assert not torch.allclose(score(3, 7), score(7, 3), atol=1e-3)
+
+
+def test_token_order_changes_the_vectors_and_would_not_without_the_rotation(monkeypatch):
+    torch.manual_seed(0)
+    encoder = Encoder(TINY)
+    with torch.no_grad():
+        for block in encoder.blocks:
+            for weights in block.attention.qkv_projection.parameters():
+                weights.mul_(50)
+    ids = torch.randint(0, 100, (1, 7))
+    swapped = ids.clone()
+    swapped[0, 1], swapped[0, 5] = ids[0, 5], ids[0, 1]
+    keep = torch.ones(1, 7, dtype=torch.bool)
+    assert not torch.allclose(encoder(ids, keep)[0, 3], encoder(swapped, keep)[0, 3], atol=1e-2)
+    monkeypatch.setattr(encoder_model, "rotate", lambda x, angles: x)
+    assert torch.allclose(encoder(ids, keep)[0, 3], encoder(swapped, keep)[0, 3], atol=1e-5)

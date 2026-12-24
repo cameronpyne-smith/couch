@@ -10,6 +10,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 TAIL_HEADINGS = {"References", "External links"}
+HEADING_LENGTH = 40
+SENTENCE_ENDS = (".", "!", "?", '"', ")", ":", ";", ",")
 HELD_BACK = 2500
 SEED = 0
 
@@ -21,7 +23,14 @@ def clean(text: str) -> str:
         if line.strip() in TAIL_HEADINGS:
             lines = lines[:index]
             break
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    paragraphs = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip().split("\n\n")
+    while len(paragraphs) > 1 and is_bare_heading(paragraphs[-1]):
+        paragraphs.pop()
+    return "\n\n".join(paragraphs)
+
+
+def is_bare_heading(paragraph: str) -> bool:
+    return "\n" not in paragraph and len(paragraph) < HEADING_LENGTH and not paragraph.endswith(SENTENCE_ENDS)
 
 
 def held_back_positions(counts: list[int], held_back: int, seed: int) -> list[set[int]]:

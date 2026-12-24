@@ -16,7 +16,7 @@ def test_clean_keeps_the_word_references_inside_a_sentence_and_other_headings():
 
 
 def test_clean_tidies_spaces_line_breaks_and_unicode_form():
-    assert clean("one \t\ntwo\n\n\n\nthree four  ") == "one\ntwo\n\nthree four"
+    assert clean("one \t\ntwo\n\n\n\nthree four.  ") == "one\ntwo\n\nthree four."
     assert clean("café") == "café"
 
 
@@ -44,3 +44,13 @@ def test_clean_file_writes_kept_rows_returns_held_back_rows_and_drops_empty_ones
     assert pq.read_table(tmp_path / "out.parquet").to_pylist() == [{"id": "1", "title": "A", "text": "Alpha."}]
     assert back == [{"id": "2", "title": "B", "text": "Beta."}]
     assert stats["articles"] == 3 and stats["dropped as empty"] == 1 and stats["tail cut"] == 2
+
+
+def test_clean_drops_short_heading_lines_left_at_the_end_with_nothing_under_them():
+    assert clean("Opening sentence.\n\nCareer\n\nShe played.\n\nCharts\n\nNotes") == "Opening sentence.\n\nCareer\n\nShe played."
+
+
+def test_clean_keeps_a_last_line_that_is_a_sentence_a_list_or_the_only_paragraph():
+    assert clean("Intro.\n\nIt ended in 1990.") == "Intro.\n\nIt ended in 1990."
+    assert clean("Intro.\n\nSee also\n First item\n Second item") == "Intro.\n\nSee also\n First item\n Second item"
+    assert clean("Notes") == "Notes"

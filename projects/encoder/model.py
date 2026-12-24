@@ -16,6 +16,8 @@ class EncoderConfig:
     inner_width: int = 768
     max_length: int = 512
     rotary_theta: float = 160_000.0
+    local_window: int | None = None
+    global_every: int = 3
 
 
 class Norm(nn.Module):
@@ -42,10 +44,17 @@ def rotate(x: torch.Tensor, angles: torch.Tensor) -> torch.Tensor:
     return torch.cat([first * cos - second * sin, first * sin + second * cos], dim=-1)
 
 
-def masked_attention(query, key, value, keep):
+def within_window(length, window, device=None):
+    positions = torch.arange(length, device=device)
+    return (positions[:, None] - positions[None, :]).abs() <= window
+
+
+def masked_attention(query, key, value, keep, window=None):
     head_width = query.shape[-1]
     scores = query @ key.transpose(-2, -1) / math.sqrt(head_width)
     scores = scores.masked_fill(~keep[:, None, None, :], float("-inf"))
+    if window is not None:
+        scores = scores.masked_fill(~within_window(query.shape[-2], window, query.device), float("-inf"))
     scores = scores - scores.amax(dim=-1, keepdim=True)
     weights = torch.exp(scores)
     weights = weights / weights.sum(dim=-1, keepdim=True)
@@ -53,10 +62,11 @@ def masked_attention(query, key, value, keep):
 
 
 class SelfAttention(nn.Module):
-    def __init__(self, config: EncoderConfig):
+    def __init__(self, config: EncoderConfig, window: int | None = None):
         super().__init__()
         assert config.width % config.heads == 0, "width must divide evenly by heads"
         self.heads = config.heads
+        self.window = window
         self.rotary_theta = config.rotary_theta
         self.qkv_projection = Linear(config.width, 3 * config.width, bias=False)
         self.output_projection = Linear(config.width, config.width, bias=False)
@@ -65,7 +75,7 @@ class SelfAttention(nn.Module):
         B, T, C = x.shape
         query, key, value = (part.view(B, T, self.heads, C // self.heads).transpose(1, 2) for part in self.qkv_projection(x).split(C, dim=-1))
         angles = rotary_angles(T, C // self.heads, self.rotary_theta, x.device)
-        out = masked_attention(rotate(query, angles), rotate(key, angles), value, keep)
+        out = masked_attention(rotate(query, angles), rotate(key, angles), value, keep, self.window)
         return self.output_projection(out.transpose(1, 2).contiguous().view(B, T, C))
 
 
@@ -85,10 +95,10 @@ class FeedForward(nn.Module):
 
 
 class EncoderBlock(nn.Module):
-    def __init__(self, config: EncoderConfig, first: bool = False):
+    def __init__(self, config: EncoderConfig, first: bool = False, window: int | None = None):
         super().__init__()
         self.attention_norm = nn.Identity() if first else Norm(config.width)
-        self.attention = SelfAttention(config)
+        self.attention = SelfAttention(config, window)
         self.feed_forward_norm = Norm(config.width)
         self.feed_forward = FeedForward(config)
 
@@ -97,12 +107,16 @@ class EncoderBlock(nn.Module):
         return x + self.feed_forward(self.feed_forward_norm(x))
 
 
+def window_of(config: EncoderConfig, layer: int):
+    return None if layer % config.global_every == 0 else config.local_window
+
+
 class Encoder(nn.Module):
     def __init__(self, config: EncoderConfig):
         super().__init__()
         self.token_embedding = Embedding(config.vocabulary_size, config.width)
         self.embedding_norm = Norm(config.width)
-        self.blocks = nn.ModuleList([EncoderBlock(config, first=(number == 0)) for number in range(config.layers)])
+        self.blocks = nn.ModuleList([EncoderBlock(config, first=(number == 0), window=window_of(config, number)) for number in range(config.layers)])
         self.final_norm = Norm(config.width)
 
     def forward(self, ids: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:

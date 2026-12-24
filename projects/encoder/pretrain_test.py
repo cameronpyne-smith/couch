@@ -66,3 +66,23 @@ def test_the_evaluation_set_is_fixed_and_its_loss_is_logged_and_counts_only_scor
     train(SETTINGS, TINY, tmp_path, tmp_path / "run", first, device="cpu")
     lines = [json.loads(line) for line in (tmp_path / "run" / "log.jsonl").read_text().splitlines()]
     assert [line["step"] for line in lines if "evaluation_loss" in line] == [3, 6]
+
+
+def test_a_stop_file_pauses_with_a_checkpoint_and_the_rerun_finishes_with_the_same_weights(tmp_path):
+    write_shards(tmp_path)
+    straight = train(SETTINGS, TINY, tmp_path, tmp_path / "straight", device="cpu")
+    out = tmp_path / "paused"
+    out.mkdir()
+    (out / "STOP").touch()
+    train(SETTINGS, TINY, tmp_path, out, device="cpu")
+    assert torch.load(out / "checkpoint.pt")["step"] == 1
+    (out / "STOP").unlink()
+    resumed = train(SETTINGS, TINY, tmp_path, out, device="cpu")
+    for ours, theirs in zip(resumed.parameters(), straight.parameters()):
+        assert torch.equal(ours, theirs)
+
+
+def test_milestone_copies_are_kept_at_the_chosen_spacing(tmp_path):
+    write_shards(tmp_path)
+    train(replace(SETTINGS, keep_every=3), TINY, tmp_path, tmp_path / "run", device="cpu")
+    assert sorted(path.name for path in (tmp_path / "run").glob("step-*.pt")) == ["step-3.pt", "step-6.pt"]

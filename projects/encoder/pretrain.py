@@ -1,5 +1,8 @@
 import json
+import math
 import os
+import shutil
+import signal
 import sys
 import time
 from dataclasses import asdict, dataclass
@@ -30,6 +33,7 @@ class TrainSettings:
     log_every: int = 10
     evaluate_every: int = 500
     checkpoint_every: int = 500
+    keep_every: int = 0
 
 
 def optimiser_for(model, settings: TrainSettings):
@@ -102,6 +106,7 @@ def train(settings: TrainSettings, config: EncoderConfig, shards, out, evaluatio
                 loss = model(inputs, torch.ones_like(inputs, dtype=torch.bool), labels) / settings.accumulation
             loss.backward()
             step_loss += loss.item()
+        assert math.isfinite(step_loss), f"loss is not finite at step {step}"
         torch.nn.utils.clip_grad_norm_(model.parameters(), settings.clip)
         optimiser.step()
         optimiser.zero_grad()
@@ -119,9 +124,15 @@ def train(settings: TrainSettings, config: EncoderConfig, shards, out, evaluatio
             print(json.dumps(line), flush=True)
             with open(out / "log.jsonl", "a") as file:
                 file.write(json.dumps(line) + "\n")
-        if step % settings.checkpoint_every == 0 or step == settings.steps:
+        paused = (out / "STOP").exists()
+        if step % settings.checkpoint_every == 0 or step == settings.steps or paused:
             save_checkpoint(checkpoint, model, optimiser, step, place, mask_generator, settings, config)
+            if settings.keep_every and step % settings.keep_every == 0:
+                shutil.copyfile(checkpoint, out / f"step-{step}.pt")
             started = time.time()
+        if paused:
+            print(f"paused at step {step}", flush=True)
+            break
     return model
 
 
@@ -138,5 +149,10 @@ if __name__ == "__main__":
     settings = TrainSettings(**json.loads(Path(settings_file).read_text()))
     tokeniser = Tokenizer.from_file(vocabulary)
     evaluation = evaluation_set(held_back_texts(sys.argv[5:]), tokeniser, settings.length, 2000, ETTIN_68M.vocabulary_size, settings.mask_rate)
+    stop = Path(out) / "STOP"
+    Path(out).mkdir(parents=True, exist_ok=True)
+    stop.unlink(missing_ok=True)
+    for kind in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(kind, lambda *_: stop.touch())
     wait_for_free_card()
     train(settings, ETTIN_68M, shards, out, evaluation)

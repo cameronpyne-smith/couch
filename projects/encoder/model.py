@@ -1,0 +1,81 @@
+import math
+from dataclasses import dataclass
+
+import torch
+import torch.nn as nn
+
+from model import GELU, Embedding, LayerNorm, Linear
+
+
+@dataclass
+class EncoderConfig:
+    vocabulary_size: int = 50368
+    width: int = 512
+    layers: int = 19
+    heads: int = 8
+    inner_width: int = 768
+    max_length: int = 512
+
+
+def masked_attention(query, key, value, keep):
+    head_width = query.shape[-1]
+    scores = query @ key.transpose(-2, -1) / math.sqrt(head_width)
+    scores = scores.masked_fill(~keep[:, None, None, :], float("-inf"))
+    scores = scores - scores.amax(dim=-1, keepdim=True)
+    weights = torch.exp(scores)
+    weights = weights / weights.sum(dim=-1, keepdim=True)
+    return weights @ value
+
+
+class SelfAttention(nn.Module):
+    def __init__(self, config: EncoderConfig):
+        super().__init__()
+        assert config.width % config.heads == 0, "width must divide evenly by heads"
+        self.heads = config.heads
+        self.qkv_projection = Linear(config.width, 3 * config.width)
+        self.output_projection = Linear(config.width, config.width)
+
+    def forward(self, x: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        B, T, C = x.shape
+        query, key, value = (part.view(B, T, self.heads, C // self.heads).transpose(1, 2) for part in self.qkv_projection(x).split(C, dim=-1))
+        out = masked_attention(query, key, value, keep)
+        return self.output_projection(out.transpose(1, 2).contiguous().view(B, T, C))
+
+
+class FeedForward(nn.Module):
+    def __init__(self, config: EncoderConfig):
+        super().__init__()
+        self.expand = Linear(config.width, config.inner_width)
+        self.non_linearity = GELU()
+        self.project_back = Linear(config.inner_width, config.width)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.project_back(self.non_linearity(self.expand(x)))
+
+
+class EncoderBlock(nn.Module):
+    def __init__(self, config: EncoderConfig):
+        super().__init__()
+        self.attention_norm = LayerNorm(config.width)
+        self.attention = SelfAttention(config)
+        self.feed_forward_norm = LayerNorm(config.width)
+        self.feed_forward = FeedForward(config)
+
+    def forward(self, x: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        x = x + self.attention(self.attention_norm(x), keep)
+        return x + self.feed_forward(self.feed_forward_norm(x))
+
+
+class Encoder(nn.Module):
+    def __init__(self, config: EncoderConfig):
+        super().__init__()
+        self.token_embedding = Embedding(config.vocabulary_size, config.width)
+        self.position_embedding = Embedding(config.max_length, config.width)
+        self.blocks = nn.ModuleList([EncoderBlock(config) for _ in range(config.layers)])
+        self.final_norm = LayerNorm(config.width)
+
+    def forward(self, ids: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        x = self.token_embedding(ids) + self.position_embedding(torch.arange(ids.shape[1], device=ids.device))
+        for block in self.blocks:
+            x = block(x, keep)
+        return self.final_norm(x)

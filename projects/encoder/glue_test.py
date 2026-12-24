@@ -2,10 +2,10 @@ import datasets
 import pytest
 import torch
 from scipy.stats import pearsonr, spearmanr
-from transformers import AutoModel, AutoTokenizer
+from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
 from projects.encoder.benchmark import Classifier, encode_batch, train_step
-from projects.encoder.glue import FROM_MNLI, GLUE_TASKS, accuracy_of, best_mnli_rate, f1_of, matthews_of, pearson_of, planned_runs, predict, scores_of, spearman_of, squared_error
+from projects.encoder.glue import FROM_MNLI, GLUE_TASKS, accuracy_of, best_mnli_rate, build_model, f1_of, head_experiment_runs, matthews_of, pearson_of, planned_runs, predict, scores_of, spearman_of, squared_error, weights_to_carry
 
 MODEL = "jhu-clsp/ettin-encoder-17m"
 
@@ -84,3 +84,47 @@ def test_the_mnli_start_uses_the_rate_with_the_best_last_pass_accuracy():
         {"task": "qnli", "learning_rate": 8e-5, "results": [{"accuracy": 0.99}]},
     ]
     assert best_mnli_rate(done) == 5e-5
+
+
+def test_the_pooled_head_gives_the_same_outputs_as_the_library_classifier_with_the_same_last_layer():
+    torch.manual_seed(0)
+    tokeniser = AutoTokenizer.from_pretrained(MODEL)
+    library = AutoModelForSequenceClassification.from_pretrained(MODEL, num_labels=3).eval()
+    assert library.config.classifier_pooling == "mean"
+    model = build_model(MODEL, 3, "pooled").eval()
+    model.head.load_state_dict(library.classifier.state_dict())
+    batch = tokeniser(["A short one.", "A much longer sentence, so the first is padded."], padding=True, return_tensors="pt")
+    with torch.no_grad():
+        ours = model(batch["input_ids"], batch["attention_mask"])
+        theirs = library(**batch).logits
+    assert torch.allclose(ours, theirs, atol=1e-5)
+
+
+def test_the_pooled_head_ignores_padding():
+    tokeniser = AutoTokenizer.from_pretrained(MODEL)
+    model = build_model(MODEL, 2, "pooled").eval()
+    alone = tokeniser(["A short one."], return_tensors="pt")
+    padded = tokeniser(["A short one.", "A much longer sentence, so the first is padded."], padding=True, return_tensors="pt")
+    with torch.no_grad():
+        assert torch.allclose(model(alone["input_ids"], alone["attention_mask"])[0], model(padded["input_ids"], padded["attention_mask"])[0], atol=1e-4)
+
+
+def test_carried_weights_leave_out_the_last_layer_and_load_into_a_model_with_a_different_class_count(tmp_path):
+    torch.manual_seed(0)
+    model = build_model(MODEL, 3, "pooled")
+    with torch.no_grad():
+        model.dense.weight.add_(1.0)
+    carried = weights_to_carry(model, "pooled")
+    assert not any(name.startswith("head.") for name in carried)
+    torch.save(carried, tmp_path / "carried.pt")
+    other = build_model(MODEL, 1, "pooled", tmp_path / "carried.pt")
+    assert torch.equal(other.dense.weight, model.dense.weight)
+    assert torch.equal(other.encoder.state_dict()["embeddings.tok_embeddings.weight"], model.encoder.state_dict()["embeddings.tok_embeddings.weight"])
+    assert other.head.out_features == 1
+
+
+def test_the_head_experiment_trains_mnli_first_and_starts_stsb_and_rte_from_it():
+    runs = head_experiment_runs()
+    assert runs[0]["task"] == "mnli"
+    assert {(run["task"], run["start"]) for run in runs} == {("mnli", "pretrained"), ("sst2", "pretrained"), ("cola", "pretrained"), ("stsb", "mnli"), ("rte", "mnli")}
+    assert len(runs) == 1 + 2 + 3 * 12

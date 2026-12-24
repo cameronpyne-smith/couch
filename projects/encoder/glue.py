@@ -8,7 +8,7 @@ from pathlib import Path
 import datasets
 import torch
 from torch.optim.lr_scheduler import LambdaLR
-from transformers import AutoModel, AutoTokenizer
+from transformers import AutoModel, AutoModelForMaskedLM, AutoTokenizer
 
 from projects.encoder.benchmark import Classifier, encode_batch, learning_rate_multiplier, train_pass
 
@@ -105,16 +105,47 @@ def load_task(task_name, limit=None):
     return train, validation, mismatched
 
 
-def fine_tune_glue(model_name, task_name, passes, batch_size, learning_rate, seed, device="cuda", encoder_weights=None, save_encoder=None, limit=None):
+class PooledClassifier(torch.nn.Module):
+    def __init__(self, encoder, dense, norm, width, class_count):
+        super().__init__()
+        self.encoder = encoder
+        self.dense = dense
+        self.norm = norm
+        self.head = torch.nn.Linear(width, class_count)
+
+    def forward(self, input_ids, attention_mask):
+        vectors = self.encoder(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+        keep = attention_mask.unsqueeze(-1)
+        mean = (vectors * keep).sum(dim=1) / keep.sum(dim=1)
+        return self.head(self.norm(torch.nn.functional.gelu(self.dense(mean))))
+
+
+def build_model(model_name, class_count, head, weights=None):
+    if head == "pooled":
+        pretrained = AutoModelForMaskedLM.from_pretrained(model_name)
+        model = PooledClassifier(pretrained.model, pretrained.head.dense, pretrained.head.norm, pretrained.config.hidden_size, class_count)
+        if weights:
+            model.load_state_dict(torch.load(weights), strict=False)
+        return model
+    encoder = AutoModel.from_pretrained(model_name)
+    if weights:
+        encoder.load_state_dict(torch.load(weights))
+    return Classifier(encoder, encoder.config.hidden_size, class_count)
+
+
+def weights_to_carry(model, head):
+    if head == "pooled":
+        return {name: value for name, value in model.state_dict().items() if not name.startswith("head.")}
+    return model.encoder.state_dict()
+
+
+def fine_tune_glue(model_name, task_name, passes, batch_size, learning_rate, seed, device="cuda", encoder_weights=None, save_encoder=None, limit=None, head="first"):
     torch.manual_seed(seed)
     settings = GLUE_TASKS[task_name]
     regression = settings["class_count"] == 1
     tokeniser = AutoTokenizer.from_pretrained(model_name)
     encode = lambda rows: encode_batch(tokeniser, rows, settings["columns"])
-    encoder = AutoModel.from_pretrained(model_name)
-    if encoder_weights:
-        encoder.load_state_dict(torch.load(encoder_weights))
-    model = Classifier(encoder, encoder.config.hidden_size, settings["class_count"]).to(device)
+    model = build_model(model_name, settings["class_count"], head, encoder_weights).to(device)
     train, validation, mismatched = load_task(task_name, limit)
     labels = [row["label"] for row in validation]
     optimiser = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
@@ -132,7 +163,7 @@ def fine_tune_glue(model_name, task_name, passes, batch_size, learning_rate, see
         results.append({"loss": loss, **scores})
         print(f"{task_name} lr {learning_rate} seed {seed} pass {pass_number + 1}: loss {loss:.3f}, {settings['headline']} {scores[settings['headline']]:.3f}", flush=True)
     if save_encoder:
-        torch.save(model.encoder.state_dict(), save_encoder)
+        torch.save(weights_to_carry(model, head), save_encoder)
     return results
 
 
@@ -149,6 +180,14 @@ def planned_runs(big_learning_rates=BIG_LEARNING_RATES, small_learning_rates=SMA
     return runs
 
 
+def head_experiment_runs(small_learning_rates=SMALL_LEARNING_RATES, seeds=SMALL_SEEDS):
+    runs = [{"task": "mnli", "learning_rate": 5e-5, "seed": 0, "start": "pretrained", "passes": 3}]
+    runs += [{"task": "sst2", "learning_rate": rate, "seed": 0, "start": "pretrained", "passes": 3} for rate in BIG_LEARNING_RATES]
+    for task_name, start in (("cola", "pretrained"), ("stsb", "mnli"), ("rte", "mnli")):
+        runs += [{"task": task_name, "learning_rate": rate, "seed": seed, "start": start, "passes": 10} for rate in small_learning_rates for seed in seeds]
+    return runs
+
+
 def best_mnli_rate(done):
     finished = [row for row in done if row["task"] == "mnli"]
     return max(finished, key=lambda row: row["results"][-1]["accuracy"])["learning_rate"]
@@ -160,21 +199,21 @@ def wait_for_free_card():
         time.sleep(60)
 
 
-def full_score(model_name, out, device="cuda"):
+def full_score(model_name, out, device="cuda", runs=None, head="first"):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     log = out / "runs.jsonl"
     done = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     key = lambda row: (row["task"], row["learning_rate"], row["seed"], row["start"])
     finished = {key(row) for row in done}
-    for run in planned_runs():
+    for run in runs or planned_runs():
         if key(run) in finished:
             continue
         wait_for_free_card()
         started = time.time()
         weights = out / f"mnli-{best_mnli_rate(done)}.pt" if run["start"] == "mnli" else None
         save = out / f"mnli-{run['learning_rate']}.pt" if run["task"] == "mnli" else None
-        results = fine_tune_glue(model_name, run["task"], run["passes"], 32, run["learning_rate"], run["seed"], device, weights, save)
+        results = fine_tune_glue(model_name, run["task"], run["passes"], 32, run["learning_rate"], run["seed"], device, weights, save, head=head)
         row = {**run, "model": model_name, "results": results, "seconds": round(time.time() - started)}
         done.append(row)
         with open(log, "a") as file:
@@ -182,4 +221,7 @@ def full_score(model_name, out, device="cuda"):
 
 
 if __name__ == "__main__":
-    full_score(sys.argv[1], sys.argv[2])
+    if sys.argv[3:] == ["pooled"]:
+        full_score(sys.argv[1], sys.argv[2], runs=head_experiment_runs(), head="pooled")
+    else:
+        full_score(sys.argv[1], sys.argv[2])

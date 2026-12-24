@@ -1,9 +1,9 @@
 import pytest
 import torch
 from dataclasses import replace
-from transformers import AutoModel, AutoTokenizer
+from transformers import AutoModel, AutoModelForMaskedLM, AutoTokenizer
 
-from projects.encoder.ettin import ETTIN_68M, from_library_weights, our_name
+from projects.encoder.ettin import ETTIN_68M, from_library_weights, masked_model_from_library_weights, our_name
 from projects.encoder.model import within_window
 
 MODEL = "jhu-clsp/ettin-encoder-68m"
@@ -70,3 +70,18 @@ def test_a_padded_batch_matches_the_library_on_the_real_tokens(library, tokenise
         theirs = library(**batch).last_hidden_state
     assert not keep.all()
     assert torch.allclose(ours[keep], theirs[keep], atol=1e-3)
+
+
+def test_the_prediction_head_gives_the_library_scores_and_fills_an_obvious_gap(tokeniser):
+    library = AutoModelForMaskedLM.from_pretrained(MODEL).eval()
+    model = masked_model_from_library_weights(library.state_dict()).eval()
+    batch = tokeniser(["The capital of France is [MASK]."], return_tensors="pt")
+    with torch.no_grad():
+        ours = model.scores(batch["input_ids"], batch["attention_mask"].bool())
+        theirs = library(**batch).logits
+    assert torch.allclose(ours, theirs, atol=1e-2, rtol=1e-3)
+    gap = (batch["input_ids"][0] == tokeniser.mask_token_id).nonzero().item()
+    assert tokeniser.decode(ours[0, gap].argmax()).strip() == "Paris"
+    labels = torch.full_like(batch["input_ids"], -100)
+    labels[0, gap] = tokeniser.encode(" Paris", add_special_tokens=False)[0]
+    assert model(batch["input_ids"], batch["attention_mask"].bool(), labels) < 1.0

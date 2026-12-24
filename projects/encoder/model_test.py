@@ -1,3 +1,5 @@
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -5,7 +7,7 @@ import torch.nn.functional as F
 from model import GELU
 
 import projects.encoder.model as encoder_model
-from projects.encoder.model import Encoder, EncoderConfig, FeedForward, Norm, exact_gelu, kernel_attention, masked_attention, may_attend, rotary_angles, rotate
+from projects.encoder.model import Encoder, EncoderConfig, FeedForward, MaskedLanguageModel, Norm, exact_gelu, kernel_attention, masked_attention, may_attend, rotary_angles, rotate
 
 TINY = EncoderConfig(vocabulary_size=100, width=32, layers=2, heads=4, inner_width=48, max_length=16)
 
@@ -152,3 +154,45 @@ def test_padding_far_outside_the_window_leaves_the_real_tokens_unchanged_and_fin
     padded = encoder(ids, keep)
     assert torch.isfinite(padded).all()
     assert torch.allclose(padded[0, :4], alone[0], atol=1e-5)
+
+
+def puzzle():
+    torch.manual_seed(0)
+    ids = torch.randint(4, 100, (2, 12))
+    labels = torch.full((2, 12), -100)
+    labels[0, 3], labels[1, 7], labels[1, 9] = ids[0, 3], ids[1, 7], ids[1, 9]
+    return ids, torch.ones(2, 12, dtype=torch.bool), labels
+
+
+def test_an_untrained_model_is_about_as_surprised_as_a_uniform_guess_over_the_vocabulary():
+    ids, keep, labels = puzzle()
+    assert abs(MaskedLanguageModel(TINY)(ids, keep, labels).item() - math.log(100)) < 0.1
+
+
+def test_scoring_only_the_chosen_positions_equals_scoring_everything_and_skipping_the_rest():
+    ids, keep, labels = puzzle()
+    model = MaskedLanguageModel(TINY)
+    everything = F.cross_entropy(model.scores(ids, keep).view(-1, 100), labels.view(-1), ignore_index=-100)
+    assert torch.allclose(model(ids, keep, labels), everything, atol=1e-6)
+
+
+def test_the_head_reuses_the_embedding_table_so_it_adds_only_a_dense_layer_a_norm_and_a_bias():
+    model = MaskedLanguageModel(TINY)
+    count = lambda module: sum(weights.numel() for weights in module.parameters())
+    assert count(model) - count(model.encoder) == 32 * 32 + 32 + 100
+    ids, keep, labels = puzzle()
+    model(ids, keep, labels).backward()
+    assert model.encoder.token_embedding.weight.grad[5].abs().sum() > 0 and 5 not in ids
+
+
+def test_a_few_steps_on_one_puzzle_bring_the_loss_well_down():
+    ids, keep, labels = puzzle()
+    model = MaskedLanguageModel(TINY)
+    optimiser = torch.optim.AdamW(model.parameters(), lr=1e-2)
+    first = model(ids, keep, labels).item()
+    for _ in range(30):
+        loss = model(ids, keep, labels)
+        loss.backward()
+        optimiser.step()
+        optimiser.zero_grad()
+    assert loss.item() < 0.2 * first

@@ -135,3 +135,29 @@ class Encoder(nn.Module):
         for block in self.blocks:
             x = block(x, keep)
         return self.final_norm(x)
+
+
+class PredictionHead(nn.Module):
+    def __init__(self, config: EncoderConfig):
+        super().__init__()
+        self.dense = Linear(config.width, config.width, bias=False)
+        self.norm = Norm(config.width)
+        self.bias = nn.Parameter(torch.zeros(config.vocabulary_size))
+
+    def forward(self, vectors: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
+        return self.norm(exact_gelu(self.dense(vectors))) @ table.T + self.bias
+
+
+class MaskedLanguageModel(nn.Module):
+    def __init__(self, config: EncoderConfig):
+        super().__init__()
+        self.encoder = Encoder(config)
+        self.head = PredictionHead(config)
+
+    def scores(self, ids: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        return self.head(self.encoder(ids, keep), self.encoder.token_embedding.weight)
+
+    def forward(self, ids: torch.Tensor, keep: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+        scored = labels != -100
+        scores = self.head(self.encoder(ids, keep)[scored], self.encoder.token_embedding.weight)
+        return nn.functional.cross_entropy(scores.float(), labels[scored])

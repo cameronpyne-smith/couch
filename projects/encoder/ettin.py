@@ -2,7 +2,7 @@ import re
 
 import torch
 
-from projects.encoder.model import Encoder, EncoderConfig
+from projects.encoder.model import Encoder, EncoderConfig, MaskedLanguageModel
 
 ETTIN_68M = EncoderConfig(vocabulary_size=50368, width=512, layers=19, heads=8, inner_width=768, rotary_theta=160_000.0, local_window=64, global_every=3)
 
@@ -33,3 +33,19 @@ def from_library_weights(library_weights, config=ETTIN_68M):
     encoder = Encoder(config)
     encoder.load_state_dict({our_name(name): weights for name, weights in library_weights.items()})
     return encoder
+
+
+HEAD = {"head.dense.weight": "head.dense.weight", "head.norm.weight": "head.norm.gain", "decoder.bias": "head.bias"}
+
+
+def masked_model_from_library_weights(library_weights, config=ETTIN_68M):
+    assert torch.equal(library_weights["decoder.weight"], library_weights["model.embeddings.tok_embeddings.weight"])
+    ours = {}
+    for name, weights in library_weights.items():
+        if name.startswith("model."):
+            ours["encoder." + our_name(name.removeprefix("model."))] = weights
+        elif name in HEAD:
+            ours[HEAD[name]] = weights
+    model = MaskedLanguageModel(config)
+    model.load_state_dict(ours)
+    return model

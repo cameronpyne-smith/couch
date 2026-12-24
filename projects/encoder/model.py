@@ -49,16 +49,27 @@ def within_window(length, window, device=None):
     return (positions[:, None] - positions[None, :]).abs() <= window
 
 
+def may_attend(keep, window=None):
+    allowed = keep[:, None, None, :]
+    if window is None:
+        return allowed
+    length = keep.shape[-1]
+    itself = torch.eye(length, dtype=torch.bool, device=keep.device)
+    return (allowed & within_window(length, window, keep.device)) | itself
+
+
 def masked_attention(query, key, value, keep, window=None):
     head_width = query.shape[-1]
     scores = query @ key.transpose(-2, -1) / math.sqrt(head_width)
-    scores = scores.masked_fill(~keep[:, None, None, :], float("-inf"))
-    if window is not None:
-        scores = scores.masked_fill(~within_window(query.shape[-2], window, query.device), float("-inf"))
+    scores = scores.masked_fill(~may_attend(keep, window), float("-inf"))
     scores = scores - scores.amax(dim=-1, keepdim=True)
     weights = torch.exp(scores)
     weights = weights / weights.sum(dim=-1, keepdim=True)
     return weights @ value
+
+
+def kernel_attention(query, key, value, keep, window=None):
+    return nn.functional.scaled_dot_product_attention(query, key, value, attn_mask=may_attend(keep, window))
 
 
 class SelfAttention(nn.Module):
@@ -75,7 +86,7 @@ class SelfAttention(nn.Module):
         B, T, C = x.shape
         query, key, value = (part.view(B, T, self.heads, C // self.heads).transpose(1, 2) for part in self.qkv_projection(x).split(C, dim=-1))
         angles = rotary_angles(T, C // self.heads, self.rotary_theta, x.device)
-        out = masked_attention(rotate(query, angles), rotate(key, angles), value, keep, self.window)
+        out = kernel_attention(rotate(query, angles), rotate(key, angles), value, keep, self.window)
         return self.output_projection(out.transpose(1, 2).contiguous().view(B, T, C))
 
 

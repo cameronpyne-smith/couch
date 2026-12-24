@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from model import GELU
 
 import projects.encoder.model as encoder_model
-from projects.encoder.model import Encoder, EncoderConfig, FeedForward, Norm, exact_gelu, rotary_angles, rotate
+from projects.encoder.model import Encoder, EncoderConfig, FeedForward, Norm, exact_gelu, kernel_attention, masked_attention, may_attend, rotary_angles, rotate
 
 TINY = EncoderConfig(vocabulary_size=100, width=32, layers=2, heads=4, inner_width=48, max_length=16)
 
@@ -119,3 +119,36 @@ def test_token_order_changes_the_vectors_and_would_not_without_the_rotation(monk
     assert not torch.allclose(encoder(ids, keep)[0, 3], encoder(swapped, keep)[0, 3], atol=1e-2)
     monkeypatch.setattr(encoder_model, "rotate", lambda x, angles: x)
     assert torch.allclose(encoder(ids, keep)[0, 3], encoder(swapped, keep)[0, 3], atol=1e-5)
+
+
+def test_the_combined_table_is_true_only_where_the_key_is_real_and_inside_the_window():
+    keep = torch.tensor([[True, True, True, True, False], [True, True, True, True, True]])
+    assert may_attend(keep).shape == (2, 1, 1, 5)
+    table = may_attend(keep, window=1)
+    assert table.shape == (2, 1, 5, 5)
+    assert table[0, 0, 3].tolist() == [False, False, True, True, False]
+    assert table[1, 0, 3].tolist() == [False, False, True, True, True]
+    assert table[0, 0, 4].tolist() == [False, False, False, True, True]
+
+
+def test_the_built_in_kernel_gives_the_same_vectors_as_the_hand_written_attention():
+    torch.manual_seed(0)
+    query, key, value = torch.randn(3, 2, 4, 9, 16).unbind(0)
+    keep = torch.ones(2, 9, dtype=torch.bool)
+    keep[0, 6:] = False
+    for window in (None, 2):
+        assert torch.allclose(kernel_attention(query, key, value, keep, window), masked_attention(query, key, value, keep, window), atol=1e-5)
+    assert not torch.allclose(kernel_attention(query, key, value, keep, 2), kernel_attention(query, key, value, keep), atol=1e-3)
+
+
+def test_padding_far_outside_the_window_leaves_the_real_tokens_unchanged_and_finite():
+    torch.manual_seed(0)
+    encoder = Encoder(EncoderConfig(vocabulary_size=100, width=32, layers=4, heads=4, inner_width=48, local_window=2))
+    short = torch.randint(0, 100, (1, 4))
+    alone = encoder(short, torch.ones(1, 4, dtype=torch.bool))
+    ids = torch.cat([short, torch.randint(0, 100, (1, 12))], dim=1)
+    keep = torch.zeros(1, 16, dtype=torch.bool)
+    keep[0, :4] = True
+    padded = encoder(ids, keep)
+    assert torch.isfinite(padded).all()
+    assert torch.allclose(padded[0, :4], alone[0], atol=1e-5)

@@ -1,7 +1,10 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
-from projects.encoder.model import Encoder, EncoderConfig, Norm
+from model import GELU
+
+from projects.encoder.model import Encoder, EncoderConfig, FeedForward, Norm, exact_gelu
 
 TINY = EncoderConfig(vocabulary_size=100, width=32, layers=2, heads=4, inner_width=48, max_length=16)
 
@@ -37,13 +40,13 @@ def test_the_full_size_encoder_has_the_weights_counted_by_hand():
     width, inner = 512, 768
     embeddings = 50368 * width + 512 * width
     attention = width * 3 * width + width * width
-    feed_forward = width * inner + inner * width
+    feed_forward = width * 2 * inner + inner * width
     block = attention + feed_forward + 2 * width
     embedding_norm = final_norm = width
     missing_first_attention_norm = width
-    assert block == 1_836_032
+    assert block == 2_229_248
     counted = sum(weights.numel() for weights in Encoder(EncoderConfig()).parameters())
-    assert counted == embeddings + embedding_norm + 19 * block - missing_first_attention_norm + final_norm == 60_935_680
+    assert counted == embeddings + embedding_norm + 19 * block - missing_first_attention_norm + final_norm == 68_406_784
 
 
 def test_no_weight_in_the_model_is_a_bias():
@@ -54,3 +57,20 @@ def test_only_the_first_block_has_no_attention_norm():
     blocks = Encoder(TINY).blocks
     assert isinstance(blocks[0].attention_norm, nn.Identity)
     assert all(isinstance(block.attention_norm, Norm) for block in blocks[1:])
+
+
+def test_a_zero_gate_silences_the_feed_forward_block_whatever_the_input():
+    torch.manual_seed(0)
+    block = FeedForward(TINY)
+    x = torch.randn(2, 5, 32)
+    assert block(x).abs().max() > 0
+    with torch.no_grad():
+        block.expand.weight[TINY.inner_width :] = 0
+    assert block(x).abs().max() == 0
+
+
+def test_exact_gelu_matches_the_library_and_differs_slightly_from_the_tanh_form():
+    x = torch.linspace(-4, 4, 81)
+    assert torch.allclose(exact_gelu(x), F.gelu(x), atol=1e-6)
+    difference = (exact_gelu(x) - GELU()(x)).abs().max()
+    assert 1e-5 < difference < 1e-2

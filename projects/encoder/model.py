@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
-from model import GELU, Embedding, Linear
+from model import Embedding, Linear
 
 
 @dataclass
@@ -54,15 +54,19 @@ class SelfAttention(nn.Module):
         return self.output_projection(out.transpose(1, 2).contiguous().view(B, T, C))
 
 
+def exact_gelu(x: torch.Tensor) -> torch.Tensor:
+    return 0.5 * x * (1 + torch.erf(x / math.sqrt(2)))
+
+
 class FeedForward(nn.Module):
     def __init__(self, config: EncoderConfig):
         super().__init__()
-        self.expand = Linear(config.width, config.inner_width, bias=False)
-        self.non_linearity = GELU()
+        self.expand = Linear(config.width, 2 * config.inner_width, bias=False)
         self.project_back = Linear(config.inner_width, config.width, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.project_back(self.non_linearity(self.expand(x)))
+        value, gate = self.expand(x).chunk(2, dim=-1)
+        return self.project_back(exact_gelu(value) * gate)
 
 
 class EncoderBlock(nn.Module):

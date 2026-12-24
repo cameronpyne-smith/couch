@@ -107,7 +107,7 @@ def test_train_pass_trains_on_every_row_once_in_an_order_set_by_the_seed(monkeyp
     numbered = [{"sentence": str(i), "label": 0} for i in range(7)]
     batches = []
 
-    def record(model, encode, batch, optimiser, device):
+    def record(model, encode, batch, optimiser, device, loss_function=None):
         batches.append([row["sentence"] for row in batch])
         return float(len(batches))
 
@@ -141,7 +141,7 @@ def test_train_pass_moves_the_learning_rate_once_per_batch(monkeypatch):
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, lr_lambda=lambda step: learning_rate_multiplier(step, 6, 2))
     rates = []
 
-    def record(model, encode, batch, optimiser, device):
+    def record(model, encode, batch, optimiser, device, loss_function=None):
         rates.append(optimiser.param_groups[0]["lr"])
         optimiser.step()
         return 0.0

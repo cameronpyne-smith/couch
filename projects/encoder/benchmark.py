@@ -46,25 +46,25 @@ def accuracy(model: Classifier, encode, rows, batch_size, device):
             total += (predictions == labels).sum().item()
     return total / len(rows)
 
-def train_step(model, encode, rows, optimiser, device="cuda"):
+def train_step(model, encode, rows, optimiser, device="cuda", loss_function=torch.nn.functional.cross_entropy):
     model.train()
     input_ids, attention_mask, labels = encode(rows)
     input_ids, attention_mask, labels = input_ids.to(device), attention_mask.to(device), labels.to(device)
     with torch.autocast(device, dtype=torch.bfloat16, enabled=(device == "cuda")):
         logits = model(input_ids, attention_mask)
-        loss = torch.nn.functional.cross_entropy(logits, labels)
+        loss = loss_function(logits, labels)
     optimiser.zero_grad()
     loss.backward()
     optimiser.step()
     return loss.item()
 
-def train_pass(model, encode, rows, optimiser, batch_size, device, seed, scheduler=None):
+def train_pass(model, encode, rows, optimiser, batch_size, device, seed, scheduler=None, loss_function=torch.nn.functional.cross_entropy):
     order = list(range(len(rows)))
     random.Random(seed).shuffle(order)
     losses = []
     for chunk in range(0, len(order), batch_size):
         batch = [rows[i] for i in order[chunk : chunk + batch_size]]
-        loss = train_step(model, encode, batch, optimiser, device)
+        loss = train_step(model, encode, batch, optimiser, device, loss_function)
         if scheduler is not None:
             scheduler.step()
         losses.append(loss)

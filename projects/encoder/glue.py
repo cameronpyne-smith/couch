@@ -11,6 +11,7 @@ from torch.optim.lr_scheduler import LambdaLR
 from transformers import AutoModel, AutoModelForMaskedLM, AutoTokenizer
 
 from projects.encoder.benchmark import Classifier, encode_batch, learning_rate_multiplier, train_pass
+from projects.encoder.ours import is_ours, load_encoder, load_tokeniser
 
 PAIR = ("sentence1", "sentence2")
 GLUE_TASKS = {
@@ -120,7 +121,17 @@ class PooledClassifier(torch.nn.Module):
         return self.head(self.norm(torch.nn.functional.gelu(self.dense(mean))))
 
 
+def tokeniser_for(model_name):
+    return load_tokeniser(model_name) if is_ours(model_name) else AutoTokenizer.from_pretrained(model_name)
+
+
 def build_model(model_name, class_count, head, weights=None):
+    if is_ours(model_name):
+        assert head == "first"
+        encoder = load_encoder(model_name)
+        if weights:
+            encoder.load_state_dict(torch.load(weights))
+        return Classifier(encoder, encoder.config.hidden_size, class_count)
     if head == "pooled":
         pretrained = AutoModelForMaskedLM.from_pretrained(model_name)
         model = PooledClassifier(pretrained.model, pretrained.head.dense, pretrained.head.norm, pretrained.config.hidden_size, class_count)
@@ -143,7 +154,7 @@ def fine_tune_glue(model_name, task_name, passes, batch_size, learning_rate, see
     torch.manual_seed(seed)
     settings = GLUE_TASKS[task_name]
     regression = settings["class_count"] == 1
-    tokeniser = AutoTokenizer.from_pretrained(model_name)
+    tokeniser = tokeniser_for(model_name)
     encode = lambda rows: encode_batch(tokeniser, rows, settings["columns"])
     model = build_model(model_name, settings["class_count"], head, encoder_weights).to(device)
     train, validation, mismatched = load_task(task_name, limit)

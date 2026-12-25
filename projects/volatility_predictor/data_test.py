@@ -1,7 +1,11 @@
 import pandas as pd
 import pytest
 
-from projects.volatility_predictor.data import without_impossible_bars
+from projects.volatility_predictor.data import (
+    flat_share,
+    is_too_flat,
+    without_impossible_bars,
+)
 
 GOOD = {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5}
 
@@ -58,3 +62,40 @@ def test_the_input_is_not_changed():
     frame = bars({}, {"high": 8.0})
     without_impossible_bars(frame)
     assert len(frame) == 2
+
+
+FLAT = {"open": 5.0, "high": 5.0, "low": 5.0, "close": 5.0}
+
+
+def days(flat, moving):
+    return bars(*([FLAT] * flat + [{}] * moving))
+
+
+def test_a_share_with_no_flat_days_has_a_flat_share_of_zero():
+    assert flat_share(days(0, 4)) == 0.0
+
+
+def test_a_share_that_never_moves_has_a_flat_share_of_one():
+    assert flat_share(days(4, 0)) == 1.0
+
+
+def test_the_flat_share_is_the_fraction_of_days():
+    assert flat_share(days(1, 3)) == 0.25
+
+
+def test_a_share_with_no_days_is_refused():
+    with pytest.raises(AssertionError):
+        flat_share(days(0, 0))
+
+
+def test_a_share_exactly_at_the_limit_is_kept():
+    assert not is_too_flat(days(1, 19))
+
+
+def test_a_share_above_the_limit_is_dropped():
+    assert is_too_flat(days(2, 18))
+
+
+def test_the_limit_can_be_changed():
+    assert is_too_flat(days(2, 18), maximum_flat=0.05)
+    assert not is_too_flat(days(2, 18), maximum_flat=0.5)

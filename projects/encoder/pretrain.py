@@ -88,7 +88,7 @@ def train(settings: TrainSettings, config: EncoderConfig, shards, out, evaluatio
         assert state["settings"] == asdict(settings) and state["config"] == asdict(config), "checkpoint was made with different settings"
         model.load_state_dict(state["model"])
         optimiser.load_state_dict(state["optimiser"])
-        mask_generator.set_state(state["mask_generator"])
+        mask_generator.set_state(state["mask_generator"].cpu())
         step, place = state["step"], state["place"]
     stream = batches(shards, settings.batch_size, settings.length, settings.seed, place["pass"], place["shard"], place["batch"])
     tokens_per_step = settings.accumulation * settings.batch_size * settings.length

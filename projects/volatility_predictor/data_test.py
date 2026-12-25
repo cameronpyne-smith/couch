@@ -50,6 +50,19 @@ def test_a_bar_with_a_missing_price_is_removed(column):
     assert kept.to_dict("records") == [GOOD]
 
 
+def test_a_close_above_the_high_by_rounding_alone_stays():
+    rounded = {"open": 0.25, "high": 0.3, "low": 0.2, "close": 0.1 + 0.2}
+    assert rounded["close"] > rounded["high"]
+    assert len(without_impossible_bars(bars(rounded))) == 1
+    flipped = {"open": 0.35, "high": 0.4, "low": 0.1 + 0.2, "close": 0.3}
+    assert flipped["close"] < flipped["low"]
+    assert len(without_impossible_bars(bars(flipped))) == 1
+
+
+def test_a_close_above_the_high_by_a_real_amount_is_removed():
+    assert len(without_impossible_bars(bars({"close": 11.0 * 1.0001}))) == 0
+
+
 def test_a_flat_day_stays():
     flat = {"open": 5.0, "high": 5.0, "low": 5.0, "close": 5.0}
     assert without_impossible_bars(bars(flat)).to_dict("records") == [flat]

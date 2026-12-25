@@ -25,11 +25,13 @@ def read_second_source(path):
     return frame.rename(columns={"adjHigh": "high", "adjLow": "low"})
 
 
-def without_impossible_bars(frame):
+def without_impossible_bars(frame, tolerance=1e-9):
     positive = (frame[PRICES] > 0).all(axis=1)
     ordered = frame["high"] >= frame["low"]
-    high_on_top = (frame["high"] >= frame["open"]) & (frame["high"] >= frame["close"])
-    low_at_bottom = (frame["low"] <= frame["open"]) & (frame["low"] <= frame["close"])
+    ceiling = frame["high"] * (1 + tolerance)
+    floor = frame["low"] * (1 - tolerance)
+    high_on_top = (ceiling >= frame["open"]) & (ceiling >= frame["close"])
+    low_at_bottom = (floor <= frame["open"]) & (floor <= frame["close"])
     possible = positive & ordered & high_on_top & low_at_bottom
     return frame[possible].reset_index(drop=True)
 

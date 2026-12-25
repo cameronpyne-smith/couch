@@ -4,6 +4,7 @@ import pytest
 from projects.volatility_predictor.data import (
     flat_share,
     is_too_flat,
+    read_share,
     without_impossible_bars,
 )
 
@@ -99,3 +100,29 @@ def test_a_share_above_the_limit_is_dropped():
 def test_the_limit_can_be_changed():
     assert is_too_flat(days(2, 18), maximum_flat=0.05)
     assert not is_too_flat(days(2, 18), maximum_flat=0.5)
+
+
+def raw_file(folder):
+    frame = bars({"close": 10.3}, {"close": 10.2}, {"close": 10.1})
+    frame["date"] = pd.to_datetime(["2020-01-06", "2020-01-03", "2020-01-02"])
+    frame["volume"] = [300, 200, 100]
+    frame["symbol"] = "ABC"
+    frame["dividend"] = 0.0
+    path = folder / "ABC.parquet"
+    frame[["symbol", "volume", "close", "date", "dividend", "low", "high", "open"]].to_parquet(path)
+    return path
+
+
+def test_reading_a_share_gives_only_the_six_columns_in_order(tmp_path):
+    frame = read_share(raw_file(tmp_path))
+    assert list(frame.columns) == ["date", "open", "high", "low", "close", "volume"]
+
+
+def test_reading_a_share_gives_the_oldest_day_first(tmp_path):
+    frame = read_share(raw_file(tmp_path))
+    assert frame["volume"].tolist() == [100, 200, 300]
+    assert frame["close"].tolist() == [10.1, 10.2, 10.3]
+
+
+def test_reading_a_share_numbers_the_rows_from_zero(tmp_path):
+    assert read_share(raw_file(tmp_path)).index.tolist() == [0, 1, 2]

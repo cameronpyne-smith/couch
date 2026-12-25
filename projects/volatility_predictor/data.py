@@ -1,4 +1,12 @@
+import pandas as pd
+
 PRICES = ["open", "high", "low", "close"]
+COLUMNS = ["date", *PRICES, "volume"]
+
+
+def read_share(path):
+    frame = pd.read_parquet(path, columns=COLUMNS).sort_values("date")
+    return frame.reset_index(drop=True)
 
 
 def without_impossible_bars(frame):

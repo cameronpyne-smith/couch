@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from projects.volatility_predictor.baselines import fixed_guess, recent_average, same_as_today
+from projects.volatility_predictor.baselines import fixed_guess, har_features, recent_average, same_as_today
 from projects.volatility_predictor.scores import log_error
 from projects.volatility_predictor.targets import with_targets
 
@@ -71,3 +71,29 @@ def test_a_shares_early_days_use_the_days_there_are():
 def test_the_same_name_in_two_markets_is_averaged_separately():
     frame = TWO_SHARES.assign(market=["us", "us", "us", "uk", "uk"], name="A")
     assert np.isclose(recent_average(frame, 2)[3], 0.2)
+
+
+def test_the_features_are_four_numbers_for_each_row():
+    assert har_features(CHANGING).shape == (len(CHANGING), 4)
+
+
+def test_the_first_feature_is_always_one():
+    assert har_features(CHANGING)[:, 0].tolist() == [1.0, 1.0, 1.0]
+
+
+def test_the_second_feature_is_the_log_of_todays_volatility():
+    assert np.allclose(har_features(CHANGING)[:, 1], np.log(CHANGING["volatility"]))
+
+
+def test_on_a_constant_share_all_three_logs_are_the_log_of_that_constant():
+    result = har_features(STEADY)
+    expected = np.log(STEADY["volatility"].to_numpy())
+    for column in (1, 2, 3):
+        assert np.allclose(result[:, column], expected)
+
+
+def test_the_week_and_the_month_differ_once_a_share_has_more_than_a_week():
+    long = pd.DataFrame({"market": "us", "name": "A", "volatility": [0.01] * 5 + [0.04] * 5})
+    result = har_features(long)
+    assert np.isclose(result[-1, 2], np.log(0.04))
+    assert np.isclose(result[-1, 3], np.log(0.02))

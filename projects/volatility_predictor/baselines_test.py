@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from projects.volatility_predictor.baselines import fixed_guess, har_features, recent_average, same_as_today
+from projects.volatility_predictor.baselines import fit_har, fixed_guess, har, har_features, recent_average, same_as_today
 from projects.volatility_predictor.scores import log_error
 from projects.volatility_predictor.targets import with_targets
 
@@ -97,3 +97,45 @@ def test_the_week_and_the_month_differ_once_a_share_has_more_than_a_week():
     result = har_features(long)
     assert np.isclose(result[-1, 2], np.log(0.04))
     assert np.isclose(result[-1, 3], np.log(0.02))
+
+
+def wandering(name, start, days=60):
+    steps = np.sin(np.arange(days) * 1.3) + np.cos(np.arange(days) * 0.37)
+    volatility = start * np.exp(0.3 * steps)
+    frame = pd.DataFrame({"market": "us", "name": name, "volatility": volatility})
+    return frame.assign(target=frame["volatility"].shift(-1)).iloc[:-1]
+
+
+WANDERING = pd.concat([wandering("A", 0.01), wandering("B", 0.03)], ignore_index=True)
+
+
+def test_the_fit_gives_one_weight_for_each_feature():
+    assert fit_har(WANDERING).shape == (4,)
+
+
+def test_a_weight_of_one_on_today_alone_is_same_as_today():
+    weights = np.array([0, 1, 0, 0])
+    assert np.allclose(har(WANDERING, weights), same_as_today(WANDERING))
+
+
+def test_a_weight_of_one_on_the_week_alone_is_the_five_day_average():
+    weights = np.array([0, 0, 1, 0])
+    assert np.allclose(har(WANDERING, weights), recent_average(WANDERING, 5))
+
+
+def test_the_constant_weight_scales_every_prediction():
+    weights = np.array([np.log(2), 1, 0, 0])
+    assert np.allclose(har(WANDERING, weights), 2 * same_as_today(WANDERING))
+
+
+def test_the_fit_recovers_weights_that_made_the_targets():
+    true = np.array([-0.2, 0.2, 0.3, 0.45])
+    made = WANDERING.assign(target=har(WANDERING, true))
+    assert np.allclose(fit_har(made), true)
+
+
+def test_the_fitted_weights_score_no_worse_than_any_single_window():
+    actual = WANDERING["target"].to_numpy()
+    fitted = log_error(har(WANDERING, fit_har(WANDERING)), actual)
+    for days in (1, 5, 22):
+        assert fitted <= log_error(recent_average(WANDERING, days), actual) + 1e-12

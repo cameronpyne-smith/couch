@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from projects.volatility_predictor.scores import log_error
+from projects.volatility_predictor.scores import coverage, log_error
 
 ACTUAL = np.array([0.01, 0.02, 0.04])
 
@@ -41,3 +41,31 @@ def test_a_zero_prediction_is_refused():
 def test_a_zero_actual_value_is_refused():
     with pytest.raises(AssertionError):
         log_error(ACTUAL, np.array([0.0, 0.02, 0.04]))
+
+
+VALUES = np.array([1.0, 2.0, 3.0, 4.0])
+
+
+def test_coverage_is_one_when_every_value_is_inside_its_band():
+    assert coverage(VALUES - 1, VALUES + 1, VALUES) == 1.0
+
+
+def test_coverage_is_zero_when_every_value_is_outside_its_band():
+    assert coverage(VALUES + 1, VALUES + 2, VALUES) == 0.0
+
+
+def test_coverage_is_the_share_of_values_inside():
+    lower = np.array([0.0, 0.0, 9.0, 9.0])
+    upper = np.array([5.0, 5.0, 10.0, 10.0])
+    assert coverage(lower, upper, VALUES) == 0.5
+
+
+def test_a_value_on_the_edge_of_its_band_counts_as_inside():
+    assert coverage(VALUES, VALUES + 1, VALUES) == 1.0
+    assert coverage(VALUES - 1, VALUES, VALUES) == 1.0
+
+
+def test_a_value_below_its_band_and_a_value_above_both_count_as_outside():
+    lower = np.array([2.0, 0.0, 0.0, 0.0])
+    upper = np.array([9.0, 9.0, 9.0, 3.0])
+    assert coverage(lower, upper, VALUES) == 0.5

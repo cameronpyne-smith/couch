@@ -7,7 +7,10 @@ import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 from projects.encoder.model import EncoderConfig, MaskedLanguageModel
-from projects.encoder.pretrain import TrainSettings, evaluation_loss, evaluation_set, optimiser_for, train
+import pytest
+
+from projects.encoder.benchmark import learning_rate_multiplier
+from projects.encoder.pretrain import TrainSettings, evaluation_loss, evaluation_set, optimiser_for, rate_multiplier, train
 
 TINY = EncoderConfig(vocabulary_size=60, width=32, layers=2, heads=4, inner_width=48)
 SETTINGS = TrainSettings(steps=6, batch_size=4, accumulation=2, length=16, learning_rate=3e-3, warm_up_steps=2, log_every=2, evaluate_every=3, checkpoint_every=3)
@@ -86,3 +89,75 @@ def test_milestone_copies_are_kept_at_the_chosen_spacing(tmp_path):
     write_shards(tmp_path)
     train(replace(SETTINGS, keep_every=3), TINY, tmp_path, tmp_path / "run", device="cpu")
     assert sorted(path.name for path in (tmp_path / "run").glob("step-*.pt")) == ["step-3.pt", "step-6.pt"]
+
+
+def test_without_a_decay_length_the_rate_falls_in_a_straight_line_as_before():
+    settings = replace(SETTINGS, steps=100, warm_up_steps=10)
+    assert [rate_multiplier(step, settings) for step in range(100)] == [learning_rate_multiplier(step, 100, 10) for step in range(100)]
+
+
+def test_with_a_decay_length_the_rate_rises_stays_flat_and_falls_only_at_the_end():
+    settings = replace(SETTINGS, steps=100, warm_up_steps=10, decay_steps=20)
+    rates = [rate_multiplier(step, settings) for step in range(100)]
+    assert rates[0] == 0.0 and rates[5] == 0.5
+    assert rates[10:81] == [1.0] * 71
+    assert rates[81:] == sorted(rates[81:], reverse=True) and rates[90] == 0.5
+    assert 0.0 < rates[99] < rates[98]
+
+
+def test_the_flat_part_does_not_depend_on_how_long_the_run_is():
+    short = replace(SETTINGS, steps=100, warm_up_steps=10, decay_steps=20)
+    long = replace(short, steps=500)
+    assert all(rate_multiplier(step, short) == rate_multiplier(step, long) for step in range(81))
+
+
+FLAT = replace(SETTINGS, steps=6, decay_steps=2, checkpoint_every=2)
+
+
+def test_a_flat_run_paused_before_its_fall_can_be_made_longer_and_matches_one_planned_long(tmp_path):
+    write_shards(tmp_path)
+    planned = train(replace(FLAT, steps=10), TINY, tmp_path, tmp_path / "planned", device="cpu")
+    out = tmp_path / "extended"
+    out.mkdir()
+    (out / "STOP").touch()
+    train(FLAT, TINY, tmp_path, out, device="cpu")
+    (out / "STOP").unlink()
+    for _ in range(3):
+        (out / "STOP").touch()
+        train(FLAT, TINY, tmp_path, out, device="cpu")
+        (out / "STOP").unlink()
+    assert torch.load(out / "checkpoint.pt")["step"] == 4
+    extended = train(replace(FLAT, steps=10), TINY, tmp_path, out, device="cpu")
+    for name, weights in planned.state_dict().items():
+        assert torch.equal(weights, extended.state_dict()[name]), name
+
+
+def test_a_run_that_has_started_its_fall_cannot_be_made_longer(tmp_path):
+    write_shards(tmp_path)
+    train(FLAT, TINY, tmp_path, tmp_path / "run", device="cpu")
+    with pytest.raises(AssertionError):
+        train(replace(FLAT, steps=10), TINY, tmp_path, tmp_path / "run", device="cpu")
+
+
+def test_a_run_cannot_be_shortened_to_before_where_it_already_is(tmp_path):
+    write_shards(tmp_path)
+    out = tmp_path / "run"
+    long = replace(FLAT, steps=10)
+    out.mkdir()
+    for _ in range(7):
+        (out / "STOP").touch()
+        train(long, TINY, tmp_path, out, device="cpu")
+        (out / "STOP").unlink()
+    with pytest.raises(AssertionError):
+        train(replace(long, steps=8), TINY, tmp_path, out, device="cpu")
+
+
+def test_other_settings_still_cannot_change_on_resume(tmp_path):
+    write_shards(tmp_path)
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "STOP").touch()
+    train(FLAT, TINY, tmp_path, out, device="cpu")
+    (out / "STOP").unlink()
+    with pytest.raises(AssertionError):
+        train(replace(FLAT, learning_rate=1e-3), TINY, tmp_path, out, device="cpu")

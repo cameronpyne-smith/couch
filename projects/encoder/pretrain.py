@@ -34,6 +34,24 @@ class TrainSettings:
     evaluate_every: int = 500
     checkpoint_every: int = 500
     keep_every: int = 0
+    decay_steps: int = 0
+
+
+def rate_multiplier(step, settings: TrainSettings) -> float:
+    if not settings.decay_steps:
+        return learning_rate_multiplier(step, settings.steps, settings.warm_up_steps)
+    if step < settings.warm_up_steps:
+        return step / settings.warm_up_steps
+    return min(1.0, (settings.steps - step) / settings.decay_steps)
+
+
+def may_continue(saved: dict, settings: TrainSettings, step: int) -> bool:
+    wanted = asdict(settings)
+    if saved == wanted:
+        return True
+    same_but_length = {**saved, "steps": wanted["steps"]} == wanted
+    still_flat = step <= min(saved["steps"], wanted["steps"]) - wanted["decay_steps"]
+    return bool(wanted["decay_steps"]) and same_but_length and still_flat
 
 
 def optimiser_for(model, settings: TrainSettings):
@@ -85,7 +103,7 @@ def train(settings: TrainSettings, config: EncoderConfig, shards, out, evaluatio
     checkpoint = out / "checkpoint.pt"
     if checkpoint.exists():
         state = torch.load(checkpoint, map_location=device)
-        assert state["settings"] == asdict(settings) and state["config"] == asdict(config), "checkpoint was made with different settings"
+        assert may_continue(state["settings"], settings, state["step"]) and state["config"] == asdict(config), "checkpoint was made with different settings"
         model.load_state_dict(state["model"])
         optimiser.load_state_dict(state["optimiser"])
         mask_generator.set_state(state["mask_generator"].cpu())
@@ -94,7 +112,7 @@ def train(settings: TrainSettings, config: EncoderConfig, shards, out, evaluatio
     tokens_per_step = settings.accumulation * settings.batch_size * settings.length
     recent, started = [], time.time()
     while step < settings.steps:
-        rate = settings.learning_rate * learning_rate_multiplier(step, settings.steps, settings.warm_up_steps)
+        rate = settings.learning_rate * rate_multiplier(step, settings)
         for group in optimiser.param_groups:
             group["lr"] = rate
         step_loss = 0.0

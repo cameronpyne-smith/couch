@@ -1,0 +1,43 @@
+import numpy as np
+import pytest
+
+from projects.volatility_predictor.scores import log_error
+
+ACTUAL = np.array([0.01, 0.02, 0.04])
+
+
+def test_perfect_predictions_score_zero():
+    assert log_error(ACTUAL, ACTUAL) == 0.0
+
+
+def test_twice_too_high_everywhere_scores_the_log_of_two():
+    assert np.isclose(log_error(ACTUAL * 2, ACTUAL), np.log(2))
+
+
+def test_the_scale_of_the_values_does_not_matter():
+    predicted = np.array([0.015, 0.01, 0.05])
+    assert np.isclose(log_error(predicted * 10, ACTUAL * 10), log_error(predicted, ACTUAL))
+
+
+def test_double_and_half_cost_the_same():
+    assert np.isclose(log_error(ACTUAL * 2, ACTUAL), log_error(ACTUAL / 2, ACTUAL))
+
+
+def test_misses_in_opposite_directions_do_not_cancel():
+    predicted = np.array([0.02, 0.01])
+    actual = np.array([0.01, 0.02])
+    assert np.isclose(log_error(predicted, actual), np.log(2))
+
+
+def test_a_bigger_miss_scores_worse():
+    assert log_error(ACTUAL * 3, ACTUAL) > log_error(ACTUAL * 2, ACTUAL)
+
+
+def test_a_zero_prediction_is_refused():
+    with pytest.raises(AssertionError):
+        log_error(np.array([0.0, 0.02, 0.04]), ACTUAL)
+
+
+def test_a_zero_actual_value_is_refused():
+    with pytest.raises(AssertionError):
+        log_error(ACTUAL, np.array([0.0, 0.02, 0.04]))

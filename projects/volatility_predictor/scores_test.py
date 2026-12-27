@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from projects.volatility_predictor.scores import coverage, log_error, log_width
+from projects.volatility_predictor.scores import coverage, log_error, log_width, pinball_loss
 
 ACTUAL = np.array([0.01, 0.02, 0.04])
 
@@ -92,3 +92,34 @@ def test_the_width_is_the_average_over_the_days():
 def test_a_zero_lower_edge_is_refused():
     with pytest.raises(AssertionError):
         log_width(np.array([0.0, 1.0]), np.array([1.0, 2.0]))
+
+
+def test_a_perfect_edge_costs_nothing():
+    assert pinball_loss(VALUES, VALUES, 0.1) == 0.0
+
+
+def test_at_a_low_share_an_edge_below_the_actual_is_cheap_and_one_above_is_dear():
+    assert np.isclose(pinball_loss(VALUES - 1, VALUES, 0.1), 0.1)
+    assert np.isclose(pinball_loss(VALUES + 1, VALUES, 0.1), 0.9)
+
+
+def test_at_a_high_share_an_edge_below_the_actual_is_dear_and_one_above_is_cheap():
+    assert np.isclose(pinball_loss(VALUES - 1, VALUES, 0.975), 0.975)
+    assert np.isclose(pinball_loss(VALUES + 1, VALUES, 0.975), 0.025)
+
+
+def test_at_a_share_of_one_half_both_directions_cost_the_same():
+    assert np.isclose(pinball_loss(VALUES - 1, VALUES, 0.5), pinball_loss(VALUES + 1, VALUES, 0.5))
+
+
+def test_the_charge_grows_with_the_size_of_the_miss():
+    assert np.isclose(pinball_loss(VALUES - 2, VALUES, 0.1), 2 * pinball_loss(VALUES - 1, VALUES, 0.1))
+
+
+@pytest.mark.parametrize("share", [0.025, 0.1, 0.5, 0.9, 0.975])
+def test_the_loss_is_lowest_when_the_edge_is_the_true_quantile(share):
+    values = np.random.default_rng(0).normal(size=1000)
+    edge = np.quantile(values, share)
+    best = pinball_loss(np.full(1000, edge), values, share)
+    assert best < pinball_loss(np.full(1000, edge - 0.2), values, share)
+    assert best < pinball_loss(np.full(1000, edge + 0.2), values, share)

@@ -15,3 +15,8 @@ def log_width(lower, upper):
     assert (lower > 0).all()
     widths = np.log(upper) - np.log(lower)
     return widths.mean()
+
+def pinball_loss(predicted, actual, share):
+    miss = actual - predicted
+    charge = np.maximum(share * miss, (share - 1) * miss)
+    return charge.mean()

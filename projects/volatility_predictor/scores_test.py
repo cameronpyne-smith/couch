@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from projects.volatility_predictor.scores import coverage, log_error
+from projects.volatility_predictor.scores import coverage, log_error, log_width
 
 ACTUAL = np.array([0.01, 0.02, 0.04])
 
@@ -69,3 +69,26 @@ def test_a_value_below_its_band_and_a_value_above_both_count_as_outside():
     lower = np.array([2.0, 0.0, 0.0, 0.0])
     upper = np.array([9.0, 9.0, 9.0, 3.0])
     assert coverage(lower, upper, VALUES) == 0.5
+
+
+def test_a_band_with_equal_edges_has_no_width():
+    assert log_width(VALUES, VALUES) == 0.0
+
+
+def test_a_band_from_half_to_double_is_twice_the_log_of_two_wide():
+    assert np.isclose(log_width(VALUES / 2, VALUES * 2), 2 * np.log(2))
+
+
+def test_the_width_does_not_depend_on_the_scale_of_the_values():
+    assert np.isclose(log_width(VALUES * 5, VALUES * 20), log_width(VALUES / 2, VALUES * 2))
+
+
+def test_the_width_is_the_average_over_the_days():
+    lower = np.array([1.0, 1.0])
+    upper = np.array([1.0, np.exp(2.0)])
+    assert np.isclose(log_width(lower, upper), 1.0)
+
+
+def test_a_zero_lower_edge_is_refused():
+    with pytest.raises(AssertionError):
+        log_width(np.array([0.0, 1.0]), np.array([1.0, 2.0]))

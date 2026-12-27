@@ -10,3 +10,8 @@ def log_error(predicted, actual):
 def coverage(lower, upper, actual):
     inside = (actual >= lower) & (actual <= upper)
     return inside.mean()
+
+def log_width(lower, upper):
+    assert (lower > 0).all()
+    widths = np.log(upper) - np.log(lower)
+    return widths.mean()

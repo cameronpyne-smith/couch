@@ -20,3 +20,13 @@ def pinball_loss(predicted, actual, share):
     miss = actual - predicted
     charge = np.maximum(share * miss, (share - 1) * miss)
     return charge.mean()
+
+def band_report(edges, actual):
+    bands = {"50%": (2, 4), "80%": (1, 5), "95%": (0, 6)}
+    report = {}
+    for name, (low, high) in bands.items():
+        lower = edges[:, low]
+        upper = edges[:, high]
+        report[f"coverage {name}"] = coverage(lower, upper, actual)
+        report[f"width {name}"] = (upper - lower).mean()
+    return report

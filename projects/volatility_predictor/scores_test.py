@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from projects.volatility_predictor.scores import coverage, log_error, log_width, pinball_loss
+from projects.volatility_predictor.scores import band_report, coverage, log_error, log_width, pinball_loss
 
 ACTUAL = np.array([0.01, 0.02, 0.04])
 
@@ -123,3 +123,49 @@ def test_the_loss_is_lowest_when_the_edge_is_the_true_quantile(share):
     best = pinball_loss(np.full(1000, edge), values, share)
     assert best < pinball_loss(np.full(1000, edge - 0.2), values, share)
     assert best < pinball_loss(np.full(1000, edge + 0.2), values, share)
+
+
+EDGES = np.tile([-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0], (10, 1))
+
+
+def test_the_report_has_a_coverage_and_a_width_for_each_of_the_three_bands():
+    report = band_report(EDGES, np.zeros(10))
+    assert list(report) == [
+        "coverage 50%",
+        "width 50%",
+        "coverage 80%",
+        "width 80%",
+        "coverage 95%",
+        "width 95%",
+    ]
+
+
+def test_a_value_in_the_middle_is_inside_all_three_bands():
+    report = band_report(EDGES, np.zeros(10))
+    assert [report[f"coverage {band}"] for band in ("50%", "80%", "95%")] == [1.0, 1.0, 1.0]
+
+
+def test_each_band_is_made_from_its_own_pair_of_edges():
+    report = band_report(EDGES, np.zeros(10))
+    assert [report[f"width {band}"] for band in ("50%", "80%", "95%")] == [2.0, 4.0, 6.0]
+
+
+def test_a_value_between_the_inner_and_middle_edges_misses_only_the_narrowest_band():
+    report = band_report(EDGES, np.full(10, 1.5))
+    assert [report[f"coverage {band}"] for band in ("50%", "80%", "95%")] == [0.0, 1.0, 1.0]
+
+
+def test_a_value_beyond_every_edge_misses_all_three_bands():
+    report = band_report(EDGES, np.full(10, -3.5))
+    assert [report[f"coverage {band}"] for band in ("50%", "80%", "95%")] == [0.0, 0.0, 0.0]
+
+
+def test_the_coverage_is_the_share_of_rows_inside():
+    actual = np.array([0.0] * 5 + [1.5] * 5)
+    assert band_report(EDGES, actual)["coverage 50%"] == 0.5
+
+
+def test_the_width_is_averaged_over_rows():
+    edges = EDGES.copy()
+    edges[:5, 4] = 3.0
+    assert band_report(edges, np.zeros(10))["width 50%"] == 3.0

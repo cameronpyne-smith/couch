@@ -1,6 +1,8 @@
+import numpy as np
 import torch
 
-from projects.volatility_predictor.network import CENTRE, SPREAD, BandNetwork
+from projects.volatility_predictor.network import CENTRE, SHARES, SPREAD, BandNetwork, band_loss
+from projects.volatility_predictor.scores import pinball_loss
 
 
 def fresh(**sizes):
@@ -48,3 +50,48 @@ def test_a_loss_on_the_edges_reaches_every_weight():
     network = fresh()
     network(typical(8)).sum().backward()
     assert all(weight.grad is not None for weight in network.parameters())
+
+
+def random_edges_and_actual(rows=50):
+    generator = torch.Generator().manual_seed(0)
+    edges = torch.randn(rows, 7, generator=generator, dtype=torch.float64)
+    actual = torch.randn(rows, generator=generator, dtype=torch.float64)
+    return edges, actual
+
+
+def test_there_is_one_share_for_each_edge_in_rising_order():
+    assert len(SHARES) == 7
+    assert (SHARES[1:] > SHARES[:-1]).all()
+
+
+def test_edges_that_all_equal_the_actual_value_cost_nothing():
+    _, actual = random_edges_and_actual()
+    edges = actual[:, None].repeat(1, 7)
+    assert band_loss(edges, actual, SHARES) == 0.0
+
+
+def test_the_loss_is_the_average_pinball_loss_over_the_seven_edges():
+    edges, actual = random_edges_and_actual()
+    by_column = [
+        pinball_loss(edges[:, column].numpy(), actual.numpy(), float(SHARES[column]))
+        for column in range(7)
+    ]
+    assert np.isclose(band_loss(edges, actual, SHARES.double()).item(), np.mean(by_column))
+
+
+def test_the_loss_is_a_single_number():
+    edges, actual = random_edges_and_actual()
+    assert band_loss(edges, actual, SHARES).shape == torch.Size([])
+
+
+def test_a_batch_of_seven_days_is_not_mixed_up_with_the_seven_edges():
+    edges, actual = random_edges_and_actual(rows=7)
+    day_by_day = torch.stack([band_loss(edges[day : day + 1], actual[day : day + 1], SHARES) for day in range(7)])
+    assert torch.isclose(band_loss(edges, actual, SHARES), day_by_day.mean())
+
+
+def test_the_loss_falls_when_the_edges_move_to_the_true_quantiles():
+    _, actual = random_edges_and_actual(rows=2000)
+    true = torch.quantile(actual, SHARES.double()).repeat(2000, 1)
+    assert band_loss(true, actual, SHARES) < band_loss(true + 0.3, actual, SHARES)
+    assert band_loss(true, actual, SHARES) < band_loss(true - 0.3, actual, SHARES)

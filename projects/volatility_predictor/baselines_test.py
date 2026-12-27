@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from projects.volatility_predictor.baselines import fixed_guess, same_as_today
+from projects.volatility_predictor.baselines import fixed_guess, recent_average, same_as_today
 from projects.volatility_predictor.scores import log_error
 from projects.volatility_predictor.targets import with_targets
 
@@ -37,3 +37,37 @@ def test_the_fixed_guess_scores_zero_only_at_the_true_value():
     actual = STEADY["target"].to_numpy()
     assert np.isclose(log_error(fixed_guess(STEADY, actual[0]), actual), 0.0)
     assert log_error(fixed_guess(STEADY, actual[0] * 2), actual) > 0.5
+
+
+TWO_SHARES = pd.DataFrame(
+    {"market": "us", "name": ["A", "A", "A", "B", "B"], "volatility": [0.01, 0.04, 0.04, 0.2, 0.2]}
+)
+
+
+def test_a_one_day_average_is_same_as_today():
+    assert np.allclose(recent_average(CHANGING, 1), same_as_today(CHANGING))
+
+
+def test_the_average_of_a_constant_share_is_that_constant():
+    assert np.allclose(recent_average(STEADY, 2), STEADY["volatility"])
+
+
+def test_the_average_is_taken_in_logs():
+    assert np.isclose(recent_average(TWO_SHARES, 2)[1], 0.02)
+
+
+def test_the_window_holds_only_the_last_days():
+    assert np.isclose(recent_average(TWO_SHARES, 2)[2], 0.04)
+
+
+def test_a_shares_first_day_uses_only_itself_and_not_the_share_above():
+    assert np.isclose(recent_average(TWO_SHARES, 2)[3], 0.2)
+
+
+def test_a_shares_early_days_use_the_days_there_are():
+    assert np.allclose(recent_average(TWO_SHARES, 22)[:2], [0.01, 0.02])
+
+
+def test_the_same_name_in_two_markets_is_averaged_separately():
+    frame = TWO_SHARES.assign(market=["us", "us", "us", "uk", "uk"], name="A")
+    assert np.isclose(recent_average(frame, 2)[3], 0.2)

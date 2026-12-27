@@ -9,3 +9,11 @@ def with_target(frame, floor=0.001):
     measured = frame.assign(volatility=floored)
     targeted = measured.assign(target=measured["volatility"].shift(-1))
     return targeted.iloc[:-1]
+
+
+def with_targets(snapshot, floor=0.001):
+    raw = range_volatility(snapshot["high"].to_numpy(), snapshot["low"].to_numpy())
+    measured = snapshot.assign(volatility=np.maximum(raw, floor))
+    by_share = measured.groupby(["market", "name"], sort=False)["volatility"]
+    targeted = measured.assign(target=by_share.shift(-1))
+    return targeted[targeted["target"].notna()]

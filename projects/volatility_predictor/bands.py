@@ -9,3 +9,10 @@ def band(predicted, offsets):
     lower = predicted * np.exp(offsets[0])
     upper = predicted * np.exp(offsets[1])
     return lower, upper
+
+def share_offsets(predicted, actual, shares):
+    misses = np.log(actual) - np.log(predicted)
+    return np.quantile(misses, shares)
+
+def log_edges(predicted, offsets):
+    return np.log(predicted)[:, None] + np.asarray(offsets)

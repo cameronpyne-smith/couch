@@ -37,25 +37,70 @@ def test_the_evaluation_does_not_change_the_network():
 
 def small_part(seed):
     generator = torch.Generator().manual_seed(seed)
+    dates = pd.bdate_range("2020-01-06", periods=60)
     rows = []
     for name in ("A", "B", "C"):
-        ranges = 0.01 + 0.03 * torch.rand(60, generator=generator)
-        rows.append(pd.DataFrame({"market": "us", "name": name, "low": 10.0, "high": 10.0 * (1 + ranges.numpy())}))
+        ranges = (0.01 + 0.03 * torch.rand(60, generator=generator)).numpy()
+        closes = 10.0 * (1 + ranges / 2)
+        volume = (1000 * torch.rand(60, generator=generator)).numpy()
+        rows.append(
+            pd.DataFrame(
+                {
+                    "market": "us",
+                    "name": name,
+                    "date": dates,
+                    "low": 10.0,
+                    "high": 10.0 * (1 + ranges),
+                    "close": closes,
+                    "volume": volume,
+                }
+            )
+        )
     return pd.concat(rows, ignore_index=True)
 
 
-def test_a_run_saves_the_weights_and_a_report_for_both_held_back_parts(tmp_path, monkeypatch, capsys):
+def snapshot_in(tmp_path):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     for seed, part in enumerate(("train", "unseen_shares", "unseen_period")):
         small_part(seed).to_parquet(snapshot / f"{part}.parquet")
-    quick = lambda network, windows, targets, steps, batch, rate: []
+    return snapshot
+
+
+def quick(network, windows, targets, steps, batch, rate):
+    return []
+
+
+def test_a_run_saves_the_weights_and_a_report_for_both_held_back_parts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("projects.volatility_predictor.run.train", quick)
     out = tmp_path / "out" / "first"
-    main(str(snapshot), str(out), "0")
-    report = json.loads((out / "report.json").read_text())
-    assert list(report) == ["unseen shares", "unseen period"]
-    assert list(report["unseen shares"]) == NAMES
+    main(str(snapshot_in(tmp_path)), str(out), "0")
+    saved = json.loads((out / "report.json").read_text())
+    assert saved["settings"] == {"seed": 0, "blocks": ["own"], "steps": 6000, "hidden": 64, "days": 22}
+    assert list(saved["results"]) == ["unseen shares", "unseen period"]
+    assert list(saved["results"]["unseen shares"]) == ["network", "HAR"]
+    assert list(saved["results"]["unseen shares"]["HAR"]) == ["all", "calm", "middle", "stormy"]
     restored = BandNetwork()
     restored.load_state_dict(torch.load(out / "network.pt"))
-    assert json.loads(capsys.readouterr().out) == report
+    assert "unseen period" in capsys.readouterr().out
+
+
+def test_a_run_reports_the_network_and_har_on_the_same_days(tmp_path, monkeypatch):
+    monkeypatch.setattr("projects.volatility_predictor.run.train", quick)
+    out = tmp_path / "out"
+    main(str(snapshot_in(tmp_path)), str(out), "0")
+    results = json.loads((out / "report.json").read_text())["results"]
+    for part in results.values():
+        assert part["network"]["all"]["days"] == part["HAR"]["all"]["days"]
+        stretch_days = sum(part["HAR"][stretch]["days"] for stretch in ("calm", "middle", "stormy"))
+        assert stretch_days == part["HAR"]["all"]["days"]
+
+
+def test_a_run_with_every_block_sizes_the_network_to_its_inputs(tmp_path, monkeypatch):
+    monkeypatch.setattr("projects.volatility_predictor.run.train", quick)
+    out = tmp_path / "out"
+    main(str(snapshot_in(tmp_path)), str(out), "0", "own,market,returns,volume", "10", "16")
+    saved = torch.load(out / "network.pt")
+    assert saved["centre"].shape == (69,)
+    assert saved["layers.0.weight"].shape == (16, 69)
+    assert (saved["spread"] > 0).all()

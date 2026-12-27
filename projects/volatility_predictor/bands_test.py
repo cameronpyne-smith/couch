@@ -1,6 +1,6 @@
 import numpy as np
 
-from projects.volatility_predictor.bands import band, band_offsets
+from projects.volatility_predictor.bands import band, band_offsets, log_edges, share_offsets
 from projects.volatility_predictor.scores import coverage
 
 GENERATOR = np.random.default_rng(0)
@@ -71,3 +71,39 @@ def test_offsets_found_on_data_cover_the_stated_share_of_that_data():
     for rate in (0.5, 0.8, 0.95):
         lower, upper = band(PREDICTED, band_offsets(PREDICTED, ACTUAL, rate))
         assert np.isclose(coverage(lower, upper, ACTUAL), rate, atol=0.01)
+
+
+SEVEN = [0.025, 0.1, 0.25, 0.5, 0.75, 0.9, 0.975]
+
+
+def test_share_offsets_give_one_offset_for_each_share_in_rising_order():
+    offsets = share_offsets(PREDICTED, ACTUAL, SEVEN)
+    assert offsets.shape == (7,)
+    assert (np.diff(offsets) > 0).all()
+
+
+def test_share_offsets_agree_with_band_offsets_for_the_same_band():
+    offsets = share_offsets(PREDICTED, ACTUAL, SEVEN)
+    assert np.allclose(offsets[[1, 5]], band_offsets(PREDICTED, ACTUAL, 0.8))
+    assert np.allclose(offsets[[0, 6]], band_offsets(PREDICTED, ACTUAL, 0.95))
+
+
+def test_log_edges_are_the_log_prediction_plus_each_offset():
+    edges = log_edges(FORECASTS, [-1.0, 0.0, 2.0])
+    assert edges.shape == (3, 3)
+    assert np.allclose(edges[:, 1], np.log(FORECASTS))
+    assert np.allclose(edges[:, 2] - edges[:, 0], 3.0)
+
+
+def test_log_edges_match_the_band_made_from_the_same_offsets():
+    offsets = band_offsets(PREDICTED, ACTUAL, 0.8)
+    lower, upper = band(PREDICTED, offsets)
+    edges = log_edges(PREDICTED, offsets)
+    assert np.allclose(edges[:, 0], np.log(lower))
+    assert np.allclose(edges[:, 1], np.log(upper))
+
+
+def test_each_edge_from_share_offsets_has_its_share_of_values_below_it():
+    edges = log_edges(PREDICTED, share_offsets(PREDICTED, ACTUAL, SEVEN))
+    below = (np.log(ACTUAL)[:, None] < edges).mean(axis=0)
+    assert np.allclose(below, SEVEN, atol=0.01)

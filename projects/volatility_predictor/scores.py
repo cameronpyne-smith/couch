@@ -30,3 +30,22 @@ def band_report(edges, actual):
         report[f"coverage {name}"] = coverage(lower, upper, actual)
         report[f"width {name}"] = (upper - lower).mean()
     return report
+
+def edges_loss(edges, actual, shares):
+    losses = [pinball_loss(edges[:, column], actual, share) for column, share in enumerate(shares)]
+    return float(np.mean(losses))
+
+def stretches(today, cuts):
+    calm = today < cuts[0]
+    stormy = today > cuts[1]
+    return {"calm": calm, "middle": ~calm & ~stormy, "stormy": stormy}
+
+def full_report(edges, actual, today, cuts, shares):
+    rows = {"all": np.ones(len(actual), dtype=bool), **stretches(today, cuts)}
+    report = {}
+    for name, chosen in rows.items():
+        part = band_report(edges[chosen], actual[chosen])
+        part["pinball loss"] = edges_loss(edges[chosen], actual[chosen], shares)
+        part["days"] = int(chosen.sum())
+        report[name] = {key: float(value) if key != "days" else value for key, value in part.items()}
+    return report

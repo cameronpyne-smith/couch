@@ -1,7 +1,16 @@
 import numpy as np
 import pytest
 
-from projects.volatility_predictor.scores import band_report, coverage, log_error, log_width, pinball_loss
+from projects.volatility_predictor.scores import (
+    band_report,
+    coverage,
+    edges_loss,
+    full_report,
+    log_error,
+    log_width,
+    pinball_loss,
+    stretches,
+)
 
 ACTUAL = np.array([0.01, 0.02, 0.04])
 
@@ -169,3 +178,53 @@ def test_the_width_is_averaged_over_rows():
     edges = EDGES.copy()
     edges[:5, 4] = 3.0
     assert band_report(edges, np.zeros(10))["width 50%"] == 3.0
+
+
+SEVEN = [0.025, 0.1, 0.25, 0.5, 0.75, 0.9, 0.975]
+
+
+def test_the_loss_over_edges_is_the_average_pinball_loss_of_the_columns():
+    generator = np.random.default_rng(0)
+    edges = generator.normal(size=(40, 7))
+    actual = generator.normal(size=40)
+    by_hand = np.mean([pinball_loss(edges[:, column], actual, SEVEN[column]) for column in range(7)])
+    assert np.isclose(edges_loss(edges, actual, SEVEN), by_hand)
+
+
+def test_the_loss_over_edges_is_zero_when_every_edge_is_the_actual_value():
+    actual = np.arange(5.0)
+    assert edges_loss(np.tile(actual[:, None], (1, 7)), actual, SEVEN) == 0.0
+
+
+TODAY = np.array([-6.0, -5.0, -4.0, -3.0, -2.0])
+
+
+def test_each_day_is_in_exactly_one_stretch():
+    masks = stretches(TODAY, (-4.5, -2.5))
+    assert masks["calm"].tolist() == [True, True, False, False, False]
+    assert masks["middle"].tolist() == [False, False, True, True, False]
+    assert masks["stormy"].tolist() == [False, False, False, False, True]
+
+
+def test_a_day_on_a_cut_point_is_in_the_middle():
+    masks = stretches(np.array([-4.5, -2.5]), (-4.5, -2.5))
+    assert masks["middle"].tolist() == [True, True]
+
+
+def test_the_full_report_covers_all_days_and_each_stretch():
+    actual = np.array([0.0, 0.0, 1.5, 1.5, 5.0])
+    report = full_report(EDGES[:5], actual, TODAY, (-4.5, -2.5), SEVEN)
+    assert list(report) == ["all", "calm", "middle", "stormy"]
+    assert [report[name]["days"] for name in report] == [5, 2, 2, 1]
+    assert report["calm"]["coverage 50%"] == 1.0
+    assert report["middle"]["coverage 50%"] == 0.0
+    assert report["middle"]["coverage 80%"] == 1.0
+    assert report["stormy"]["coverage 95%"] == 0.0
+    assert report["all"]["coverage 95%"] == 0.8
+
+
+def test_each_part_of_the_full_report_has_a_loss_and_plain_numbers():
+    actual = np.array([0.0, 0.0, 1.5, 1.5, 5.0])
+    report = full_report(EDGES[:5], actual, TODAY, (-4.5, -2.5), SEVEN)
+    assert np.isclose(report["all"]["pinball loss"], edges_loss(EDGES[:5], actual, SEVEN))
+    assert all(type(value) is float for key, value in report["calm"].items() if key != "days")

@@ -19,7 +19,7 @@ def test_each_window_gives_seven_edges():
 
 
 def test_the_sizes_can_be_changed():
-    network = fresh(days=10, hidden=8, edges=3)
+    network = fresh(inputs=10, hidden=8, edges=3)
     assert network(typical(4, days=10)).shape == (4, 3)
 
 
@@ -39,6 +39,31 @@ def test_the_inputs_are_scaled_before_the_layers_and_the_outputs_scaled_back():
     window = typical(5)
     by_hand = network.layers((window - CENTRE) / SPREAD) * SPREAD + CENTRE
     assert torch.allclose(network(window), by_hand)
+
+
+def test_each_input_column_can_have_its_own_centre_and_spread():
+    centre = torch.tensor([0.0, 100.0, -4.0])
+    spread = torch.tensor([1.0, 50.0, 0.5])
+    network = fresh(inputs=3, centre=centre, spread=spread)
+    window = torch.tensor([[0.5, 150.0, -4.5], [-1.0, 0.0, -3.0]])
+    by_hand = network.layers((window - centre) / spread) * SPREAD + CENTRE
+    assert torch.allclose(network(window), by_hand)
+
+
+def test_an_extreme_input_is_held_to_ten_spreads():
+    network = fresh(inputs=3)
+    far = torch.tensor([[CENTRE, CENTRE, CENTRE + 1000 * SPREAD]])
+    held = torch.tensor([[CENTRE, CENTRE, CENTRE + 10 * SPREAD]])
+    assert torch.allclose(network(far), network(held))
+
+
+def test_the_centre_and_spread_are_saved_with_the_weights_and_are_not_trained():
+    network = fresh(inputs=3, centre=[1.0, 2.0, 3.0], spread=[4.0, 5.0, 6.0])
+    saved = network.state_dict()
+    assert saved["centre"].tolist() == [1.0, 2.0, 3.0]
+    assert saved["spread"].tolist() == [4.0, 5.0, 6.0]
+    assert all(weight.shape != (3,) or weight.requires_grad for weight in network.parameters())
+    assert len(list(network.parameters())) == 6
 
 
 def test_the_network_has_the_weights_of_three_layers():

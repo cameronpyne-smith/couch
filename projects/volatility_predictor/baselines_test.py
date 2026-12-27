@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from projects.volatility_predictor.baselines import fit_har, fixed_guess, har, har_features, recent_average, same_as_today
+from projects.volatility_predictor.baselines import baseline_scores, fit_har, fixed_guess, har, har_features, recent_average, same_as_today
 from projects.volatility_predictor.scores import log_error
 from projects.volatility_predictor.targets import with_targets
 
@@ -139,3 +139,30 @@ def test_the_fitted_weights_score_no_worse_than_any_single_window():
     fitted = log_error(har(WANDERING, fit_har(WANDERING)), actual)
     for days in (1, 5, 22):
         assert fitted <= log_error(recent_average(WANDERING, days), actual) + 1e-12
+
+
+IDENTITY = np.array([0, 1, 0, 0])
+
+
+def test_the_scores_name_all_four_baselines():
+    result = baseline_scores(WANDERING, 0.02, IDENTITY)
+    assert list(result) == ["fixed guess", "same as today", "10-day average", "HAR"]
+
+
+def test_each_score_is_that_baselines_log_error():
+    actual = WANDERING["target"].to_numpy()
+    result = baseline_scores(WANDERING, 0.02, IDENTITY)
+    assert result["fixed guess"] == log_error(fixed_guess(WANDERING, 0.02), actual)
+    assert result["same as today"] == log_error(same_as_today(WANDERING), actual)
+    assert result["10-day average"] == log_error(recent_average(WANDERING, 10), actual)
+
+
+def test_the_har_score_uses_the_weights_it_is_given():
+    result = baseline_scores(WANDERING, 0.02, IDENTITY)
+    assert np.isclose(result["HAR"], result["same as today"])
+
+
+def test_the_fixed_guess_score_uses_the_value_it_is_given():
+    near = baseline_scores(WANDERING, 0.02, IDENTITY)["fixed guess"]
+    far = baseline_scores(WANDERING, 2.0, IDENTITY)["fixed guess"]
+    assert far > near

@@ -1,5 +1,7 @@
 import numpy as np
 
+from projects.volatility_predictor.scores import log_error
+
 
 def fixed_guess(frame, value):
     return np.full(len(frame), value)
@@ -28,3 +30,14 @@ def fit_har(frame):
 def har(frame, weights):
     features = har_features(frame)
     return np.exp(features @ weights)
+
+
+def baseline_scores(frame, fixed, weights):
+    actual = frame["target"].to_numpy()
+    predictions = {
+        "fixed guess": fixed_guess(frame, fixed),
+        "same as today": same_as_today(frame),
+        "10-day average": recent_average(frame, 10),
+        "HAR": har(frame, weights),
+    }
+    return {name: log_error(predicted, actual) for name, predicted in predictions.items()}

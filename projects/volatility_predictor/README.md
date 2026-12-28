@@ -1,10 +1,12 @@
-# Volatility predictor
+# Sharpe's Express: a volatility predictor
 
 Given a share's last 22 trading days, predict tomorrow's volatility as three bands: a range that should hold the true value 50%, 80% and 95% of the time.
 
 Volatility here is one number per share per day, measured from the day's high and low: `log(high / low) / (2 * sqrt(log 2))`. A value of 0.02 means a typical move of about 2% that day.
 
 This is a learning project. Not a basis for trading.
+
+The model is named after a potato variety, as the trained models in this repository are. Sharpe's Express is a first early, the first crop out of the ground each year, and the Sharpe ratio divides return by volatility. This model forecasts one day's high-to-low volatility, a close relative of the quantity that ratio divides by; it does not predict the ratio. In file names it is `sharpes-express`.
 
 ## What is in it
 

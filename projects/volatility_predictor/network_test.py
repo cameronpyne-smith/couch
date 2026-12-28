@@ -133,3 +133,40 @@ def test_a_new_network_has_no_shift_and_a_set_shift_moves_each_edge():
         network.shift.copy_(shift)
     assert torch.allclose(network(windows), before + shift)
     assert "shift" in network.state_dict()
+
+
+def crossing_network():
+    torch.manual_seed(0)
+    network = BandNetwork()
+    with torch.no_grad():
+        network.layers[-1].weight.zero_()
+        network.layers[-1].bias.copy_(torch.tensor([3.0, 2.0, 1.0, 0.0, -1.0, -2.0, -3.0]))
+    return network
+
+
+def test_when_predicting_the_edges_come_out_in_rising_order():
+    network = crossing_network().eval()
+    edges = network(-4.05 + 0.75 * torch.randn(5, 22))
+    assert (edges.diff(dim=1) >= 0).all()
+
+
+def test_putting_the_edges_in_order_keeps_the_same_seven_values():
+    network = crossing_network()
+    windows = -4.05 + 0.75 * torch.randn(5, 22)
+    as_trained = network(windows)
+    predicted = network.eval()(windows)
+    assert torch.equal(predicted, as_trained.flip(1))
+
+
+def test_while_training_the_edges_are_left_as_the_network_made_them():
+    network = crossing_network()
+    edges = network(-4.05 + 0.75 * torch.randn(5, 22))
+    assert (edges.diff(dim=1) < 0).all()
+
+
+def test_the_edges_are_in_order_after_the_shift_is_added():
+    network = BandNetwork().eval()
+    with torch.no_grad():
+        network.shift.copy_(torch.tensor([5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+    edges = network(-4.05 + 0.75 * torch.randn(5, 22))
+    assert (edges.diff(dim=1) >= 0).all()

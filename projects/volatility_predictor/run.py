@@ -77,6 +77,7 @@ def main(snapshot, out, seed, blocks="own", steps="6000", hidden="64", check="",
     windows = torch.from_numpy(seen["inputs"][~held])
     targets = torch.from_numpy(seen["targets"][~held]).float()
     train(network, windows, targets, steps=int(steps), batch=4096, rate=1e-3, fall=float(fall))
+    network.eval()
     if check:
         with torch.no_grad():
             edges = network(torch.from_numpy(seen["inputs"][held])).numpy().astype(np.float64)

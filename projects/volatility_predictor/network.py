@@ -24,7 +24,10 @@ class BandNetwork(torch.nn.Module):
     def forward(self, window):
         scaled = ((window - self.centre) / self.spread).clamp(-10, 10)
         raw = self.layers(scaled)
-        return raw * SPREAD + CENTRE + self.shift
+        edges = raw * SPREAD + CENTRE + self.shift
+        if self.training:
+            return edges
+        return edges.sort(dim=1).values
 
 def band_loss(edges, actual, shares):
     miss = actual[:, None] - edges

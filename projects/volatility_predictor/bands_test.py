@@ -1,6 +1,6 @@
 import numpy as np
 
-from projects.volatility_predictor.bands import band, band_offsets, log_edges, share_offsets
+from projects.volatility_predictor.bands import band, band_offsets, edge_shifts, log_edges, share_offsets
 from projects.volatility_predictor.scores import coverage
 
 GENERATOR = np.random.default_rng(0)
@@ -107,3 +107,26 @@ def test_each_edge_from_share_offsets_has_its_share_of_values_below_it():
     edges = log_edges(PREDICTED, share_offsets(PREDICTED, ACTUAL, SEVEN))
     below = (np.log(ACTUAL)[:, None] < edges).mean(axis=0)
     assert np.allclose(below, SEVEN, atol=0.01)
+
+
+def test_shifted_edges_have_their_share_of_values_below_them():
+    actual = np.log(ACTUAL)
+    edges = np.tile(np.linspace(-0.5, 0.5, 7), (1000, 1))
+    shifted = edges + edge_shifts(edges, actual, SEVEN)
+    below = (actual[:, None] < shifted).mean(axis=0)
+    assert np.allclose(below, SEVEN, atol=0.01)
+
+
+def test_edges_already_at_the_true_quantiles_are_not_shifted():
+    actual = np.log(ACTUAL)
+    edges = np.tile(np.quantile(actual, SEVEN), (1000, 1))
+    assert np.allclose(edge_shifts(edges, actual, SEVEN), 0.0)
+
+
+def test_each_edge_is_shifted_on_its_own():
+    actual = np.log(ACTUAL)
+    edges = np.tile(np.quantile(actual, SEVEN), (1000, 1))
+    edges[:, 6] -= 0.3
+    shifts = edge_shifts(edges, actual, SEVEN)
+    assert np.allclose(shifts[:6], 0.0)
+    assert np.isclose(shifts[6], 0.3)

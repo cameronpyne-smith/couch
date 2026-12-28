@@ -12,6 +12,7 @@ class BandNetwork(torch.nn.Module):
         spread = torch.full((inputs,), SPREAD) if spread is None else torch.as_tensor(spread)
         self.register_buffer("centre", centre.float())
         self.register_buffer("spread", spread.float())
+        self.register_buffer("shift", torch.zeros(edges))
         self.layers = torch.nn.Sequential(
             Linear(inputs, hidden),
             ReLU(),
@@ -23,7 +24,7 @@ class BandNetwork(torch.nn.Module):
     def forward(self, window):
         scaled = ((window - self.centre) / self.spread).clamp(-10, 10)
         raw = self.layers(scaled)
-        return raw * SPREAD + CENTRE
+        return raw * SPREAD + CENTRE + self.shift
 
 def band_loss(edges, actual, shares):
     miss = actual[:, None] - edges

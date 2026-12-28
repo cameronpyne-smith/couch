@@ -120,3 +120,16 @@ def test_the_loss_falls_when_the_edges_move_to_the_true_quantiles():
     true = torch.quantile(actual, SHARES.double()).repeat(2000, 1)
     assert band_loss(true, actual, SHARES) < band_loss(true + 0.3, actual, SHARES)
     assert band_loss(true, actual, SHARES) < band_loss(true - 0.3, actual, SHARES)
+
+
+def test_a_new_network_has_no_shift_and_a_set_shift_moves_each_edge():
+    torch.manual_seed(0)
+    network = BandNetwork()
+    windows = -4.05 + 0.75 * torch.randn(5, 22)
+    before = network(windows)
+    assert torch.equal(network.shift, torch.zeros(7))
+    shift = torch.arange(7.0) / 10
+    with torch.no_grad():
+        network.shift.copy_(shift)
+    assert torch.allclose(network(windows), before + shift)
+    assert "shift" in network.state_dict()

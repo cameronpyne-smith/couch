@@ -16,3 +16,6 @@ def share_offsets(predicted, actual, shares):
 
 def log_edges(predicted, offsets):
     return np.log(predicted)[:, None] + np.asarray(offsets)
+
+def edge_shifts(edges, actual, shares):
+    return np.array([np.quantile(actual - edges[:, column], share) for column, share in enumerate(shares)])

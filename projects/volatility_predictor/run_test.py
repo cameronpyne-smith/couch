@@ -67,7 +67,7 @@ def snapshot_in(tmp_path):
     return snapshot
 
 
-def quick(network, windows, targets, steps, batch, rate):
+def quick(network, windows, targets, steps, batch, rate, fall):
     return []
 
 
@@ -76,7 +76,7 @@ def test_a_run_saves_the_weights_and_a_report_for_both_held_back_parts(tmp_path,
     out = tmp_path / "out" / "first"
     main(str(snapshot_in(tmp_path)), str(out), "0")
     saved = json.loads((out / "report.json").read_text())
-    assert saved["settings"] == {"seed": 0, "blocks": ["own"], "steps": 6000, "hidden": 64, "days": 22, "check": None, "shifts": [0.0] * 7}
+    assert saved["settings"] == {"seed": 0, "blocks": ["own"], "steps": 6000, "hidden": 64, "days": 22, "check": None, "fall": 0.0, "shifts": [0.0] * 7}
     assert list(saved["results"]) == ["unseen shares", "unseen period"]
     assert list(saved["results"]["unseen shares"]) == ["network", "HAR"]
     assert list(saved["results"]["unseen shares"]["HAR"]) == ["all", "calm", "middle", "stormy"]
@@ -109,7 +109,7 @@ def test_a_run_with_every_block_sizes_the_network_to_its_inputs(tmp_path, monkey
 def test_a_check_year_is_kept_out_of_training_and_sets_the_shifts(tmp_path, monkeypatch):
     seen = []
 
-    def record(network, windows, targets, steps, batch, rate):
+    def record(network, windows, targets, steps, batch, rate, fall):
         seen.append(len(windows))
         return []
 
